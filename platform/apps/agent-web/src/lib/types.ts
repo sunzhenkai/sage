@@ -142,3 +142,62 @@ export interface NetProbeRule { id: string; pattern: string; ports: number[]; en
 export interface NetProbeRuleWrite { pattern: string; ports?: number[]; enabled?: boolean; description?: string }
 export interface SshTarget { alias: string; host: string; port: number; username: string; hasKnownHostEntry: boolean; customCheckNames: string[]; enabled: boolean; credentialPresent: boolean; createdAt: string; updatedAt: string; updatedBy?: string }
 export interface SshTargetWrite { host: string; port?: number; username: string; knownHostEntry?: string; customChecks?: Record<string, string>; enabled?: boolean; privateKey?: string }
+
+// ---- api stats (apps/agent-api/src/api-stats/routes.ts) ----
+export type ApiStatsRange = '1h' | '24h' | '7d' | '30d';
+export type ApiStatsStatusClass = '2xx' | '3xx' | '4xx' | '5xx';
+export type ApiStatsAuthType = 'session' | 'api_key' | 'anonymous' | 'invalid_key';
+export type ApiStatsRouteSort = 'count' | 'error_rate' | 'p95';
+
+export interface ApiStatsQuery {
+  range?: ApiStatsRange;
+  method?: string;
+  route?: string;
+  status_class?: ApiStatsStatusClass;
+  auth_type?: ApiStatsAuthType;
+  api_key_id?: string;
+}
+
+export interface ApiStatsOverview {
+  capabilities: { has_api_keys: boolean; scope: 'global' | 'user' };
+  summary: {
+    total_requests: number; rps: number; success_rate: number; error_4xx_rate: number; error_5xx_rate: number;
+    avg_duration_ms: number; p50_ms: number; p95_ms: number; p99_ms: number; active_routes: number;
+  };
+  series: { bucket: string; total: number; error_4xx: number; error_5xx: number; p95_ms: number }[];
+  status_distribution: { status_class: ApiStatsStatusClass; count: number }[];
+  auth_sources: { auth_type: ApiStatsAuthType; count: number }[];
+}
+
+export interface ApiStatsRouteItem {
+  method: string; route_template: string; count: number; error_4xx: number; error_5xx: number;
+  error_rate: number; avg_ms: number; p95_ms: number; p99_ms: number;
+}
+
+export interface ApiStatsErrorItem {
+  id: number; occurred_at: string; method: string; route_template: string; status_code: number; duration_ms: number;
+  auth_type: ApiStatsAuthType; api_key_id: string | null; api_key_prefix: string | null; auth_outcome: string;
+  client_ip: string | null; error_code: string | null;
+}
+
+export interface ApiStatsKeyItem {
+  api_key_id: string; api_key_prefix: string; api_key_name: string; user_id: string | null;
+  status: 'active' | 'revoked'; total_requests: number; share_rate: number;
+  error_4xx: number; error_5xx: number; p95_ms: number; last_seen_at: string;
+}
+
+export interface ApiStatsKeysResponse {
+  summary: { total_key_requests: number; active_key_count: number; unauthorized_401_count: number; forbidden_403_count: number };
+  items: ApiStatsKeyItem[];
+}
+
+export interface ApiStatsKeyDetailResponse {
+  key: {
+    api_key_id: string; api_key_prefix: string; api_key_name: string; status: 'active' | 'revoked' | 'invalid';
+    total_requests: number; error_4xx: number; error_5xx: number; p95_ms: number; last_seen_at: string | null;
+  };
+  series: { bucket: string; total: number; error_4xx: number; error_5xx: number; p95_ms: number }[];
+  top_routes: { method: string; route_template: string; count: number; error_rate: number; p95_ms: number }[];
+  error_routes: { method: string; route_template: string; count: number; error_4xx: number; error_5xx: number }[];
+  recent_errors: ApiStatsErrorItem[];
+}

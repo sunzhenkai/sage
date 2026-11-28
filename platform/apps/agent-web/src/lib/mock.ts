@@ -4,6 +4,7 @@
  * create → draft → publish flow is demonstrable. Archive import is unsupported in mock mode.
  */
 import type {
+  ApiStatsErrorItem, ApiStatsKeyDetailResponse, ApiStatsKeysResponse, ApiStatsOverview, ApiStatsRouteItem,
   AppAsset, AppDetail, AppDraft, AppManifest, AppRelease, AppReleaseDetail, AppReleaseResult, AppRun, AppSummary,
   CatalogModelItem, CatalogProviderItem, ChatRun, Message,
   ScheduleSnapshot, ScheduleTriggerEvent, SessionListItem, TaskStatus, TaskView, TimelineEvent
@@ -412,6 +413,11 @@ function mockRead(path: string, query: MockQuery): unknown {
   if (p === '/v1/schedules') return { schemaVersion: 'ScheduleListResult.v1', schedules: mockSchedules };
   r = m(/^\/v1\/schedules\/([^/]+)\/triggers$/); if (r) return { schemaVersion: 'ScheduleTriggerHistory.v1', scheduleId: r[1], events: mockTriggers[decodeURIComponent(r[1]!)] ?? [] };
   r = m(/^\/v1\/schedules\/([^/]+)$/); if (r) return mockSchedules.find((s) => s.definition.scheduleId === decodeURIComponent(r![1]!));
+  if (p === '/v1/api-stats/overview') return mockApiStatsOverview();
+  if (p === '/v1/api-stats/routes') return { items: mockApiStatsRoutes(String(query.sort ?? 'count')) };
+  if (p === '/v1/api-stats/errors') return { items: mockApiStatsErrors() };
+  if (p === '/v1/api-stats/api-keys') return mockApiStatsKeys();
+  r = m(/^\/v1\/api-stats\/api-keys\/([^/]+)$/); if (r) return mockApiStatsKeyDetail(decodeURIComponent(r[1]!));
   if (p === '/v1/provider-connections') return { schemaVersion: 'ProviderConnections.v1', connections: providers };
   if (p === '/v1/run-agent/settings') return { schemaVersion: 'RunAgentSettings.v2', unset: false, providerConnectionId: 'conn-openai', updatedAt: iso(NOW - 2 * DAY), updatedBy: 'principal://demo', providers: providers.map((x) => ({ id: x.id, name: x.name, modelId: x.modelId, models: x.models, available: true })) };
   if (p === '/v1/provider-catalog/status') return { source: 'models-dev', availability: 'available', projection: 'ready', providerCount: catalogProviders.length, modelCount: catalogModels.length, lastSuccessAt: iso(NOW - 6 * 3_600_000), nextSyncAt: iso(NOW + 18 * 3_600_000) };
@@ -604,3 +610,100 @@ export function mockSeries(seed: string, n: number, base = 6): number[] {
 }
 export const mockTokensPerRun = 3_800;
 export const mockCostPer1k = 0.0042;
+
+function mockApiStatsOverview(): ApiStatsOverview {
+  const series = Array.from({ length: 12 }, (_, i) => ({
+    bucket: iso(NOW - (11 - i) * 3_600_000),
+    total: 120 + ((i * 37) % 90),
+    error_4xx: 2 + (i % 4),
+    error_5xx: i % 5 === 0 ? 1 : 0,
+    p95_ms: 42 + ((i * 13) % 35),
+  }));
+  return {
+    capabilities: { has_api_keys: true, scope: 'global' },
+    summary: {
+      total_requests: 1942,
+      rps: 0.02,
+      success_rate: 0.978,
+      error_4xx_rate: 0.018,
+      error_5xx_rate: 0.004,
+      avg_duration_ms: 19.4,
+      p50_ms: 14,
+      p95_ms: 58,
+      p99_ms: 112,
+      active_routes: 11,
+    },
+    series,
+    status_distribution: [
+      { status_class: '2xx', count: 1899 },
+      { status_class: '3xx', count: 0 },
+      { status_class: '4xx', count: 35 },
+      { status_class: '5xx', count: 8 },
+    ],
+    auth_sources: [
+      { auth_type: 'session', count: 1420 },
+      { auth_type: 'api_key', count: 486 },
+      { auth_type: 'anonymous', count: 22 },
+      { auth_type: 'invalid_key', count: 14 },
+    ],
+  };
+}
+
+function mockApiStatsRoutes(sort: string): ApiStatsRouteItem[] {
+  const items: ApiStatsRouteItem[] = [
+    { method: 'GET', route_template: '/v1/tasks', count: 642, error_4xx: 4, error_5xx: 1, error_rate: 0.008, avg_ms: 14.2, p95_ms: 36, p99_ms: 68 },
+    { method: 'POST', route_template: '/mcp', count: 486, error_4xx: 14, error_5xx: 2, error_rate: 0.033, avg_ms: 28.5, p95_ms: 74, p99_ms: 142 },
+    { method: 'POST', route_template: '/v1/chat/sessions/:sessionId/messages', count: 318, error_4xx: 3, error_5xx: 4, error_rate: 0.022, avg_ms: 31.1, p95_ms: 82, p99_ms: 155 },
+    { method: 'GET', route_template: '/v1/chat/sessions', count: 290, error_4xx: 0, error_5xx: 0, error_rate: 0, avg_ms: 9.8, p95_ms: 22, p99_ms: 41 },
+    { method: 'GET', route_template: '/_unmatched', count: 14, error_4xx: 14, error_5xx: 0, error_rate: 1, avg_ms: 2.1, p95_ms: 4, p99_ms: 6 },
+  ];
+  if (sort === 'error_rate') return [...items].sort((a, b) => b.error_rate - a.error_rate);
+  if (sort === 'p95') return [...items].sort((a, b) => b.p95_ms - a.p95_ms);
+  return items;
+}
+
+function mockApiStatsErrors(): ApiStatsErrorItem[] {
+  return [
+    { id: 101, occurred_at: iso(NOW - 120_000), method: 'POST', route_template: '/mcp', status_code: 401, duration_ms: 3, auth_type: 'invalid_key', api_key_id: null, api_key_prefix: null, auth_outcome: 'unauthorized_401', client_ip: '10.0.0.42', error_code: 'MCP_AUTHENTICATION_REQUIRED' },
+    { id: 100, occurred_at: iso(NOW - 340_000), method: 'GET', route_template: '/v1/api-stats/overview', status_code: 403, duration_ms: 2, auth_type: 'api_key', api_key_id: 'a1b2c3d4', api_key_prefix: 'tok_a1b2c3d4', auth_outcome: 'forbidden_403', client_ip: '10.0.0.15', error_code: 'API_STATS_SERVICE_TOKEN_FORBIDDEN' },
+    { id: 99, occurred_at: iso(NOW - 900_000), method: 'GET', route_template: '/_unmatched', status_code: 404, duration_ms: 1, auth_type: 'anonymous', api_key_id: null, api_key_prefix: null, auth_outcome: 'ok', client_ip: '10.0.0.99', error_code: 'HTTP_404' },
+  ];
+}
+
+function mockApiStatsKeys(): ApiStatsKeysResponse {
+  return {
+    summary: { total_key_requests: 486, active_key_count: 2, unauthorized_401_count: 14, forbidden_403_count: 3 },
+    items: [
+      { api_key_id: 'a1b2c3d4', api_key_prefix: 'tok_a1b2c3d4', api_key_name: 'mcp-prod#a1b2c3d4', user_id: null, status: 'active', total_requests: 340, share_rate: 0.7, error_4xx: 3, error_5xx: 1, p95_ms: 68, last_seen_at: iso(NOW - 45_000) },
+      { api_key_id: 'e5f60718', api_key_prefix: 'tok_e5f60718', api_key_name: 'worker#e5f60718', user_id: null, status: 'active', total_requests: 120, share_rate: 0.247, error_4xx: 0, error_5xx: 1, p95_ms: 52, last_seen_at: iso(NOW - 300_000) },
+      { api_key_id: '99887766', api_key_prefix: 'tok_99887766', api_key_name: 'legacy#99887766', user_id: null, status: 'revoked', total_requests: 26, share_rate: 0.053, error_4xx: 2, error_5xx: 0, p95_ms: 41, last_seen_at: iso(NOW - 6 * 3_600_000) },
+    ],
+  };
+}
+
+function mockApiStatsKeyDetail(keyId: string): ApiStatsKeyDetailResponse {
+  const isInvalid = keyId === '__invalid__';
+  return {
+    key: {
+      api_key_id: keyId,
+      api_key_prefix: isInvalid ? 'invalid' : `tok_${keyId}`,
+      api_key_name: isInvalid ? 'Invalid / Revoked Bearer Attempts' : `service-token#${keyId}`,
+      status: isInvalid ? 'invalid' : keyId === '99887766' ? 'revoked' : 'active',
+      total_requests: isInvalid ? 14 : 340,
+      error_4xx: isInvalid ? 14 : 3,
+      error_5xx: isInvalid ? 0 : 1,
+      p95_ms: isInvalid ? 4 : 68,
+      last_seen_at: iso(NOW - 45_000),
+    },
+    series: Array.from({ length: 8 }, (_, i) => ({
+      bucket: iso(NOW - (7 - i) * 3_600_000),
+      total: isInvalid ? (i % 3) + 1 : 35 + i * 3,
+      error_4xx: isInvalid ? (i % 3) + 1 : i % 2,
+      error_5xx: isInvalid ? 0 : i === 4 ? 1 : 0,
+      p95_ms: isInvalid ? 4 : 45 + i * 3,
+    })),
+    top_routes: [{ method: 'POST', route_template: '/mcp', count: isInvalid ? 14 : 310, error_rate: isInvalid ? 1 : 0.01, p95_ms: isInvalid ? 4 : 68 }],
+    error_routes: isInvalid ? [{ method: 'POST', route_template: '/mcp', count: 14, error_4xx: 14, error_5xx: 0 }] : [{ method: 'GET', route_template: '/v1/api-stats/overview', count: 3, error_4xx: 3, error_5xx: 0 }],
+    recent_errors: mockApiStatsErrors().slice(0, isInvalid ? 1 : 2),
+  };
+}

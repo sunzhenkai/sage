@@ -805,6 +805,7 @@ export const zhCN = {
       mcp: { title: 'MCP', description: '让外部 MCP 客户端（如 Claude Code）操作 Sage。' },
       capabilities: { title: '能力目标', description: '动态网络探测白名单与受控只读 SSH 检查目标（免重启即时生效）。' },
       status: { title: '状态', description: '对 agent-api 的实时探测。' },
+      apiStats: { title: '接口统计', description: '归一化接口访问量、延迟分位、错误明细与 Service Token 专项统计。' },
       developer: { title: '开发者', description: '界面开发与截图工具。' }
     },
     groups: {
@@ -818,6 +819,7 @@ export const zhCN = {
       mcp: 'MCP',
       capabilities: '能力目标',
       status: '状态',
+      apiStats: '接口统计',
       developer: '开发者'
     },
     appearance: {
@@ -845,6 +847,63 @@ export const zhCN = {
     shell: {
       searchAria: '搜索设置',
       empty: '没有匹配的设置：“{query}”。'
+    },
+    apiStats: {
+      tabs: { overview: '概览', apiKeys: 'Service Token 专项' },
+      filters: {
+        methodAll: '全部方法',
+        statusAll: '全部状态段',
+        authAll: '全部来源',
+        routePlaceholder: '按路由模板筛选…',
+        clearRoute: '清除路由筛选'
+      },
+      kpi: {
+        totalRequests: '总请求数',
+        successRate: '成功率',
+        p95Latency: 'P95 延迟',
+        activeRoutes: '活跃路由',
+        totalKeyRequests: 'Token 请求数',
+        activeKeys: '活跃 Token',
+        unauthorized401: '401 无效尝试',
+        forbidden403: '403 统计禁访'
+      },
+      charts: {
+        trafficTitle: '请求量与错误趋势',
+        latencyTitle: 'P95 延迟趋势',
+        statusSplit: '状态码分布',
+        authSources: '调用来源拆分',
+        total: '总请求',
+        err4xx: '4xx',
+        err5xx: '5xx',
+        p95: 'P95 (ms)'
+      },
+      tables: {
+        topRoutes: 'Top 接口排行',
+        recentErrors: '最近错误明细',
+        tokens: 'Service Token 用量排行',
+        sortByCount: '按调用量',
+        sortByErrorRate: '按错误率',
+        sortByP95: '按 P95',
+        route: '路由模板',
+        count: '调用量',
+        errorRate: '错误率',
+        avgMs: '均值',
+        p95Ms: 'P95',
+        p99Ms: 'P99',
+        time: '时间',
+        status: '状态',
+        source: '来源',
+        errorCode: '错误码',
+        token: 'Token',
+        share: '占比',
+        lastSeen: '最近活跃',
+        inspectInvalid: '下钻查看 401 无效尝试',
+        backToList: '返回 Token 列表',
+        drilldownTitle: '单 Token 下钻',
+        topRoutesForKey: 'Top 路由',
+        errorRoutesForKey: '错误路由',
+        empty: '当前时间窗暂无数据'
+      }
     },
     capabilities: {
       netProbeCard: '网络探测白名单',

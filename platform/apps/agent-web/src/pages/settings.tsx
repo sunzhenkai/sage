@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, Check, Code2, Copy, Eye, EyeOff, Keyboard, Monitor, Moon, Palette, Plug, RadioTower, RotateCcw, Server, ShieldCheck, Sun, Trash2, X } from 'lucide-react';
+import { Activity, BarChart3, Check, Code2, Copy, Eye, EyeOff, Keyboard, Monitor, Moon, Palette, Plug, RadioTower, RotateCcw, Server, ShieldCheck, Sun, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Navigate, useParams } from 'react-router';
+import { ApiStatsPanel } from '@/components/api-stats/api-stats-panel';
 import { CodeBlock } from '@/components/bui/code-block';
 import { ViewTab, ViewTabs } from '@/components/layout/app-shell';
 import { SettingsCard, SettingsEmpty, SettingsFooter, SettingsItem, SettingsSearch, SettingsShell, SettingsTitle, type SettingsNavItem } from '@/components/layout/settings-shell';
@@ -26,13 +27,14 @@ const pages = {
   mcp: { title: 'settings.pages.mcp.title', description: 'settings.pages.mcp.description' },
   capabilities: { title: 'settings.pages.capabilities.title', description: 'settings.pages.capabilities.description' },
   status: { title: 'settings.pages.status.title', description: 'settings.pages.status.description' },
+  'api-stats': { title: 'settings.pages.apiStats.title', description: 'settings.pages.apiStats.description' },
   developer: { title: 'settings.pages.developer.title', description: 'settings.pages.developer.description' }
 } as const;
 type PageId = keyof typeof pages;
 
 const groups: { label: string; items: SettingsNavItem[] }[] = [
   { label: 'settings.groups.preferences', items: [{ to: '/settings/appearance', label: 'settings.nav.appearance', icon: Palette }, { to: '/settings/shortcuts', label: 'settings.nav.shortcuts', icon: Keyboard }] },
-  { label: 'settings.groups.system', items: [{ to: '/settings/general', label: 'settings.nav.connection', icon: Server }, { to: '/settings/mcp', label: 'settings.nav.mcp', icon: RadioTower }, { to: '/settings/capabilities', label: 'settings.nav.capabilities', icon: ShieldCheck }, { to: '/providers', label: 'nav.providers', icon: Plug, external: true }, { to: '/settings/status', label: 'settings.nav.status', icon: Activity }, { to: '/settings/developer', label: 'settings.nav.developer', icon: Code2 }] }
+  { label: 'settings.groups.system', items: [{ to: '/settings/general', label: 'settings.nav.connection', icon: Server }, { to: '/settings/mcp', label: 'settings.nav.mcp', icon: RadioTower }, { to: '/settings/capabilities', label: 'settings.nav.capabilities', icon: ShieldCheck }, { to: '/providers', label: 'nav.providers', icon: Plug, external: true }, { to: '/settings/status', label: 'settings.nav.status', icon: Activity }, { to: '/settings/api-stats', label: 'settings.nav.apiStats', icon: BarChart3 }, { to: '/settings/developer', label: 'settings.nav.developer', icon: Code2 }] }
 ];
 
 /** `keywords` keeps the original English search terms; `texts` are the rendered (translated) labels. */
@@ -55,7 +57,7 @@ export function SettingsPage() {
           <div className="flex-1" />
           {reset ? <Button size="sm" variant="secondary" onClick={reset}><RotateCcw />{t('settings.resetToDefaults')}</Button> : null}
         </>} />
-      {id === 'appearance' ? <AppearanceSection q={q} /> : id === 'shortcuts' ? <ShortcutsSection q={q} /> : id === 'general' ? <ConnectionSection key={section} q={q} /> : id === 'mcp' ? <McpSection q={q} /> : id === 'capabilities' ? <CapabilitiesSection q={q} /> : id === 'status' ? <StatusSection q={q} /> : <DeveloperSection q={q} />}
+      {id === 'appearance' ? <AppearanceSection q={q} /> : id === 'shortcuts' ? <ShortcutsSection q={q} /> : id === 'general' ? <ConnectionSection key={section} q={q} /> : id === 'mcp' ? <McpSection q={q} /> : id === 'capabilities' ? <CapabilitiesSection q={q} /> : id === 'status' ? <StatusSection q={q} /> : id === 'api-stats' ? <ApiStatsPanel /> : <DeveloperSection q={q} />}
     </SettingsShell>
   );
 }

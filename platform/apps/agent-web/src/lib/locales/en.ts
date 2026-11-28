@@ -801,6 +801,7 @@ export const en = {
       mcp: { title: 'MCP', description: 'Let external MCP clients such as Claude Code operate Sage.' },
       capabilities: { title: 'Capabilities', description: 'Dynamic network probe allowlists and sealed read-only SSH inspection targets.' },
       status: { title: 'Status', description: 'Live probes against agent-api.' },
+      apiStats: { title: 'API Stats', description: 'Normalized endpoint traffic, latency percentiles, errors, and Service Token usage.' },
       developer: { title: 'Developer', description: 'Tools for UI development and screenshots.' }
     },
     groups: {
@@ -814,6 +815,7 @@ export const en = {
       mcp: 'MCP',
       capabilities: 'Capabilities',
       status: 'Status',
+      apiStats: 'API Stats',
       developer: 'Developer'
     },
     appearance: {
@@ -841,6 +843,63 @@ export const en = {
     shell: {
       searchAria: 'Search settings',
       empty: 'No settings match “{query}”.'
+    },
+    apiStats: {
+      tabs: { overview: 'Overview', apiKeys: 'Service Tokens' },
+      filters: {
+        methodAll: 'All methods',
+        statusAll: 'All statuses',
+        authAll: 'All sources',
+        routePlaceholder: 'Filter route template…',
+        clearRoute: 'Clear route filter'
+      },
+      kpi: {
+        totalRequests: 'Total requests',
+        successRate: 'Success rate',
+        p95Latency: 'P95 latency',
+        activeRoutes: 'Active routes',
+        totalKeyRequests: 'Token requests',
+        activeKeys: 'Active tokens',
+        unauthorized401: '401 invalid attempts',
+        forbidden403: '403 stats blocked'
+      },
+      charts: {
+        trafficTitle: 'Requests & errors over time',
+        latencyTitle: 'P95 latency trend',
+        statusSplit: 'Status distribution',
+        authSources: 'Auth sources',
+        total: 'Total',
+        err4xx: '4xx',
+        err5xx: '5xx',
+        p95: 'P95 (ms)'
+      },
+      tables: {
+        topRoutes: 'Top endpoints',
+        recentErrors: 'Recent errors',
+        tokens: 'Service tokens',
+        sortByCount: 'Count',
+        sortByErrorRate: 'Error rate',
+        sortByP95: 'P95',
+        route: 'Route',
+        count: 'Count',
+        errorRate: 'Err %',
+        avgMs: 'Avg',
+        p95Ms: 'P95',
+        p99Ms: 'P99',
+        time: 'Time',
+        status: 'Status',
+        source: 'Source',
+        errorCode: 'Error code',
+        token: 'Token',
+        share: 'Share',
+        lastSeen: 'Last active',
+        inspectInvalid: 'Inspect 401 invalid attempts',
+        backToList: 'Back to token list',
+        drilldownTitle: 'Token drill-down',
+        topRoutesForKey: 'Top routes',
+        errorRoutesForKey: 'Error routes',
+        empty: 'No data in selected window'
+      }
     },
     capabilities: {
       netProbeCard: 'Network probe allowlist',

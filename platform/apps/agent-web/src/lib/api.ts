@@ -2,6 +2,7 @@ import { isMock, MockHttpError, mockDownload, mockSend } from './mock';
 import { getSettings } from './settings';
 import type { ChatModelSelection } from './connection-models';
 import type {
+  ApiStatsErrorItem, ApiStatsKeyDetailResponse, ApiStatsKeysResponse, ApiStatsOverview, ApiStatsQuery, ApiStatsRouteItem, ApiStatsRouteSort,
   AppCreateResult, AppDetail, AppDraft, AppRelease, AppReleaseDetail, AppReleaseResult, AppRunDetail, AppRunList, AppSummary,
   CatalogModelPage, CatalogProviderPage, CatalogStatus, ChatRun, Message,
   NetProbeRule, NetProbeRuleWrite,
@@ -196,5 +197,16 @@ export const api = {
     listSshTargets: () => request<{ items: SshTarget[] }>('GET', '/v1/ssh-targets'),
     upsertSshTarget: (alias: string, body: SshTargetWrite) => request<SshTarget>('PUT', `/v1/ssh-targets/${enc(alias)}`, { body }),
     deleteSshTarget: (alias: string) => request<{ deleted: boolean; alias: string }>('DELETE', `/v1/ssh-targets/${enc(alias)}`)
+  },
+
+  apiStats: {
+    overview: (query: ApiStatsQuery = {}) => request<ApiStatsOverview>('GET', '/v1/api-stats/overview', { query: query as Query }),
+    routes: (query: ApiStatsQuery & { sort?: ApiStatsRouteSort; limit?: number } = {}) =>
+      request<{ items: ApiStatsRouteItem[] }>('GET', '/v1/api-stats/routes', { query: query as Query }),
+    errors: (query: ApiStatsQuery & { limit?: number } = {}) =>
+      request<{ items: ApiStatsErrorItem[] }>('GET', '/v1/api-stats/errors', { query: query as Query }),
+    apiKeys: (query: ApiStatsQuery = {}) => request<ApiStatsKeysResponse>('GET', '/v1/api-stats/api-keys', { query: query as Query }),
+    apiKeyDetail: (keyId: string, query: ApiStatsQuery = {}) =>
+      request<ApiStatsKeyDetailResponse>('GET', `/v1/api-stats/api-keys/${enc(keyId)}`, { query: query as Query })
   }
 };

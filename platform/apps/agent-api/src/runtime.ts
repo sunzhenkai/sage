@@ -40,6 +40,9 @@ import { bootstrapDeploymentEnvProviderConnection, registerProviderConnectionRou
 import { registerSshTargetsRoutes } from './ssh-targets-api.js';
 import { registerNetProbeRulesRoutes } from './net-probe-rules-api.js';
 import { createRunOutputArtifactResolver } from './run-output-resolver.js';
+import { ApiStatsCollector } from './api-stats/collector.js';
+import { registerApiStatsRoutes } from './api-stats/routes.js';
+import { PostgresApiStatsStore } from './api-stats/store.js';
 
 export interface ApiRuntimeConfig {
   readonly deploymentMode: 'local';
@@ -158,12 +161,14 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
   const chat = new ChatStore({ connectionString: config.postgresUrl, connectionTimeoutMillis: 2_000 });
   const tasks = new PostgresTaskStore({ connectionString: config.postgresUrl });
   const catalog = new ProviderCatalogStore({ connectionString: config.postgresUrl, connectionTimeoutMillis: 2_000 });
+  const apiStatsStore = new PostgresApiStatsStore({ connectionString: config.postgresUrl, connectionTimeoutMillis: 2_000 });
   const catalogService = new ProviderCatalogService(catalog);
   const catalogManager = new CatalogSyncManager({ store: catalog });
   const temporalClients = localController(config, tasks);
   let app: FastifyInstance | undefined;
   try {
     await migrateStores(config.postgresUrl, chat, tasks, catalog);
+    await apiStatsStore.migrate();
     try { await catalogService.listProviders(config.principal, { limit: '1' }); }
     catch (cause) { if (!(cause instanceof CatalogServiceError) || cause.code !== 'CATALOG_UNAVAILABLE') throw cause; }
     await catalogService.startRevisionMonitor();
@@ -388,6 +393,18 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
     registerNetProbeRulesRoutes(app, { tenantId: config.tenantId, store: tasks, authenticator });
     registerProviderCatalogRoutes(app, { service: catalogService, store: catalog, manager: catalogManager, authenticator });
     registerMcpRoutes(app, { serviceToken });
+    const apiStatsCollector = new ApiStatsCollector({
+      store: apiStatsStore,
+      serviceToken,
+      defaultSessionPrincipalId: config.principal.principalId,
+    });
+    apiStatsCollector.attach(app);
+    registerApiStatsRoutes(app, {
+      tenantId: config.tenantId,
+      store: apiStatsStore,
+      authenticator,
+      serviceToken,
+    });
     await catalogManager.start();
     // 根路径:服务状态页(浏览器打开 sage.lan 的首屏)。返回 JSON 而非 404,
     // 并给出常用入口(API /readyz、MCP /mcp)与 service token 配置指引。
@@ -417,7 +434,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
       await catalogManager.close();
       await catalogService.close();
       await temporalClients.close();
-      await Promise.allSettled([chat.close(), tasks.close(), catalog.close()]);
+      await Promise.allSettled([chat.close(), tasks.close(), catalog.close(), apiStatsStore.close()]);
     };
     return { app, config, close };
   } catch (cause) {
@@ -426,7 +443,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
     await catalogManager.close().catch(() => undefined);
     await catalogService.close().catch(() => undefined);
     await temporalClients.close().catch(() => undefined);
-    await Promise.allSettled([chat.close(), tasks.close(), catalog.close()]);
+    await Promise.allSettled([chat.close(), tasks.close(), catalog.close(), apiStatsStore.close()]);
     throw cause;
   }
 }
