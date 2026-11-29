@@ -5,3 +5,17 @@
 3333deac0f031b7eae3e7dc445374b300ca98980:platform/scripts/p7/fixture-scanner.p7.test.ts:generic-api-key:31
 3333deac0f031b7eae3e7dc445374b300ca98980:platform/scripts/phase3/data-boundary-scanner.test.ts:generic-api-key:15
 3333deac0f031b7eae3e7dc445374b300ca98980:platform/packages/tool-runtime/src/index.test.ts:generic-api-key:179
+1be3059537a973c4ac94ddd85c8b539d0902b95d:platform/apps/agent-api/src/api-stats/api-stats.test.ts:generic-api-key:253
+1be3059537a973c4ac94ddd85c8b539d0902b95d:platform/apps/agent-api/src/api-stats/store.ts:generic-api-key:311
+1be3059537a973c4ac94ddd85c8b539d0902b95d:platform/apps/agent-api/src/api-stats/store.ts:generic-api-key:732
+b726aad578eed01670bb821774c9e364c34e5ceb:platform/apps/agent-api/src/mcp/auth.test.ts:generic-api-key:6
+1be3059537a973c4ac94ddd85c8b539d0902b95d:platform/apps/agent-web/src/lib/mock.ts:generic-api-key:668
+1be3059537a973c4ac94ddd85c8b539d0902b95d:platform/apps/agent-web/src/lib/mock.ts:generic-api-key:677
+1be3059537a973c4ac94ddd85c8b539d0902b95d:platform/apps/agent-web/src/lib/mock.ts:generic-api-key:678
+09cdfa0d576f110775d4fd8cb8393f6ee3ab5b34:platform/packages/agent-run-admission/src/index.test.ts:generic-api-key:49
+09cdfa0d576f110775d4fd8cb8393f6ee3ab5b34:platform/packages/tool-runtime/src/index.test.ts:generic-api-key:179
+04a7c1baef1cdc92acf6407ac31cb97ab46c44e2:platform/packages/tool-runtime/src/net-probe.test.ts:generic-api-key:74
+04a7c1baef1cdc92acf6407ac31cb97ab46c44e2:platform/packages/tool-runtime/src/ssh-inspect.test.ts:generic-api-key:87
+09cdfa0d576f110775d4fd8cb8393f6ee3ab5b34:platform/scripts/data-boundary/scanner.test.ts:generic-api-key:15
+09cdfa0d576f110775d4fd8cb8393f6ee3ab5b34:platform/scripts/operations/fixture-scanner.test.ts:generic-api-key:31
+09cdfa0d576f110775d4fd8cb8393f6ee3ab5b34:platform/scripts/smoke-local-stack.mjs:generic-api-key:39
