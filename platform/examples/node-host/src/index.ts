@@ -10,7 +10,7 @@ import type {
   CheckpointCandidate,
   SealedCheckpointRef
 } from '@sage/agent-contracts';
-import { LiveProviderHarness, PiEngineAdapter, createFakeLiveInvoker } from '@sage/harness-pi';
+import { HarnixEngineAdapter, HarnixLiveHarness, createFakeLiveInvoker } from '@sage/harness-harnix';
 import { InMemoryAgentTaskSpecStore, InMemoryCheckpointStore } from '@sage/local-fakes';
 
 const digest = (character: string): string => `sha256:${character.repeat(64)}`;
@@ -43,7 +43,7 @@ export const runCanonicalNodeHostExample = async (): Promise<CanonicalNodeHostEx
     principalRef: 'principal://node-host/example',
     tenantId: 'tenant-node-host',
     goalRef: 'artifact://node-host/goal',
-    engineId: 'pi',
+    engineId: 'harnix',
     skillRefs: [],
     modelRouteRef: 'model-route://node-host/fixed',
     contextPlanRef: 'context-plan://node-host/fixed',
@@ -69,7 +69,7 @@ export const runCanonicalNodeHostExample = async (): Promise<CanonicalNodeHostEx
   const loadedSpec = await specStore.getSpec({ tenantId: spec.tenantId, specRef: envelope.specRef, expectedDigest: envelope.specDigest });
   if (loadedSpec === undefined) throw new Error('NODE_HOST_SPEC_UNAVAILABLE');
 
-  const adapter = new PiEngineAdapter();
+  const adapter = new HarnixEngineAdapter();
   const execution = await adapter.run({
     spec: loadedSpec,
     envelope,
@@ -152,7 +152,7 @@ export const runLiveNodeHostExample = async (): Promise<{ readonly executionPath
   };
   const route = { adapterKind: 'openai-compatible', baseUrl: 'https://provider.example/v1', modelId: 'model-x', apiKey: 'example-key' } as const;
   const client = new LocalAgentClient({
-    harness: new LiveProviderHarness({ route, transcript: [{ role: 'user', text: 'Read project metadata' }], invoker: createFakeLiveInvoker() })
+    harness: new HarnixLiveHarness({ route, transcript: [{ role: 'user', text: 'Read project metadata' }], invoker: createFakeLiveInvoker() })
   });
   const execution = client.run(spec);
   const events: AgentEvent[] = [];

@@ -9,7 +9,7 @@
     "@sage/agent-client": "workspace:*",
     "@sage/agent-contracts": "workspace:*",
     "@sage/agent-lib": "workspace:*",
-    "@sage/harness-pi": "workspace:*",
+    "@sage/harness-harnix": "workspace:*",
     "@sage/local-fakes": "workspace:*",
     "@sage/platform-ports": "workspace:*"
   }

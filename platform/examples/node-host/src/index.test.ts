@@ -7,7 +7,7 @@ import type {
   HarnessTurnRequest,
   HarnessTurnResult
 } from '@sage/agent-contracts';
-import { LiveProviderHarness, createFakeLiveInvoker } from '@sage/harness-pi';
+import { HarnixLiveHarness, createFakeLiveInvoker } from '@sage/harness-harnix';
 import { runCanonicalNodeHostExample, runLiveNodeHostExample } from './index.js';
 
 let nextRun = 0;
@@ -28,7 +28,7 @@ const makeSpec = (input: string, overrides: Partial<AgentRunSpec['limits']> = {}
 
 /** 与产品路径同构的组装：LiveProviderHarness + fake invoker（只替换最终模型 HTTP 调用）。 */
 const liveClient = (tokensPerSecond = 5_000): LocalAgentClient => new LocalAgentClient({
-  harness: new LiveProviderHarness({
+  harness: new HarnixLiveHarness({
     route: { adapterKind: 'openai-compatible', baseUrl: 'https://provider.example/v1', modelId: 'model-x', apiKey: 'example-key' },
     transcript: [],
     turnInput: true,
@@ -70,7 +70,7 @@ describe('canonical Node.js Host example', () => {
     expect(result.outcome).toBe('COMPLETED');
     expect(result.checkpointCandidate).toMatchObject({
       specDigest: result.spec.specDigest,
-      engineCodec: 'pi@0.73.1',
+      engineCodec: 'harnix@0.1.0',
       runtimeContractMajor: 1,
       sequence: 1
     });

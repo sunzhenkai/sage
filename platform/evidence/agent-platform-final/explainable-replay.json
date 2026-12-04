@@ -1,0 +1,75 @@
+{
+  "schemaVersion": "1",
+  "sourceRevision": "c558cfb28ac71ee294845cdffdbab6c92ba00b4d",
+  "sourceDigest": "sha256:b90b10c56b7c4a3656fdbbfe7b1c4f87db165ad67e7f896d378c06c7b8bf8c1c",
+  "toolDigest": "sha256:82e7730c27e03322c8d1587607680956008591c81dad4eae94468a11b50c6e9b",
+  "generatedAt": "2026-12-04T09:38:54.546Z",
+  "sourceState": {
+    "head": "c558cfb28ac71ee294845cdffdbab6c92ba00b4d",
+    "worktreeDigest": "sha256:91f825344c6fc50ce6ad089effc0da1917180d65561058903576b752810dd991",
+    "dirtyPathCount": 51
+  },
+  "startedAt": "2026-12-04T09:38:54.528Z",
+  "finishedAt": "2026-12-04T09:38:54.546Z",
+  "seed": "apgv-seed-v1",
+  "executionEvidenceRef": "platform/evidence/agent-platform-final/executed-results.json",
+  "executionEvidenceDigest": "sha256:dd2558545466ccd697a0b1a26fc5d09e9f45f0605e4c553c4b7d5021590f1d58",
+  "caseId": "apgv/replay/v1/explainable",
+  "status": "PASS",
+  "authority": "derived-audit-only",
+  "externalCalls": {
+    "model": 0,
+    "tool": 0
+  },
+  "newReceipts": {
+    "effect": 0,
+    "usage": 0
+  },
+  "timeline": [
+    {
+      "id": "1",
+      "kind": "authorization",
+      "reason": "signed policy"
+    },
+    {
+      "id": "2",
+      "kind": "budget",
+      "reason": "reservation committed"
+    },
+    {
+      "id": "3",
+      "kind": "effect",
+      "reason": "effect receipt committed"
+    },
+    {
+      "id": "4",
+      "kind": "checkpoint",
+      "reason": "sealed lineage"
+    },
+    {
+      "id": "5",
+      "kind": "terminal",
+      "reason": "history completed"
+    }
+  ],
+  "refs": {
+    "release": "release://evidence-digest/v1",
+    "spec": "spec://evidence-digest/v1",
+    "receiptRefs": [
+      "receipt://authorization",
+      "receipt://usage",
+      "receipt://effect"
+    ],
+    "artifactRefs": [
+      "artifact://result"
+    ],
+    "checkpointRefs": [
+      "checkpoint://sealed"
+    ],
+    "outcome": "COMPLETED"
+  },
+  "nonExactReasons": [
+    "MODEL_REVISION_NON_EXACT"
+  ],
+  "contentDigest": "sha256:bec6708007890480e3421b2572d7c1b3994e5d47c3f18fb3fc9ce2879eef47b7"
+}

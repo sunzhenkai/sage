@@ -6,7 +6,7 @@
     { "path": "../../packages/agent-contracts" },
     { "path": "../../packages/agent-lib" },
     { "path": "../../packages/agent-client" },
-    { "path": "../../packages/harness-pi" },
+    { "path": "../../packages/harness-harnix" },
     { "path": "../../packages/local-fakes" }
   ]
 }

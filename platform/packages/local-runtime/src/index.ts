@@ -1,6 +1,26 @@
 import { LocalAgentClient } from '@sage/agent-client';
 import {
-  LiveProviderHarness,
+  HARNESS_KINDS,
+  HarnixAcpCapacityError,
+  HarnixAcpPool,
+  HarnixError,
+  HarnixLiveHarness,
+  defaultHarnixSettings,
+  listHarnessDescriptors,
+  normalizeHarnixSettings,
+  probeHarness,
+  redactAcpAgents,
+  validateHarnixSettings,
+  type AcpAgentEntry,
+  type AcpAgentPermissionSettings,
+  type AcpHarnessSettings,
+  type HarnixSettings,
+  type HarnessDescriptor,
+  type HarnessHealthCheckDetail,
+  type HarnessHealthCheckResult,
+  type HarnessKind,
+  type HarnessPermissionMode,
+  type HarnessProviderCredentials,
   type LiveProviderInvoker,
   type LiveProviderProgressEvent,
   type LiveProviderProgressObserver,
@@ -9,25 +29,41 @@ import {
   type LiveProviderToolExecutionResult,
   type LiveProviderToolExecutor,
   type LiveProviderToolSpec,
-  type LiveProviderTurnMessage
-} from '@sage/harness-pi';
+  type LiveProviderTurnMessage,
+  type NativeHarnessSettings,
+  type PiHarnessSettings,
+  type ProbeHarnessOptions,
+  type RedactedAcpAgentEntry,
+} from '@sage/harness-harnix';
 
 /**
- * Chat-only composition for provider-routed runs. The route and transcript stay
- * request-scoped; this keeps the Pi SDK boundary inside harness-pi while the
- * application keeps depending only on LocalAgentClient.
+ * Chat composition for harnix-backed runs. The route and transcript stay
+ * request-scoped; this keeps the harnix SDK boundary inside @sage/harness-harnix
+ * while the application keeps depending only on LocalAgentClient.
  */
 export function createLiveProviderAgentClient(options: {
-  readonly route: LiveProviderRoute;
+  readonly route?: LiveProviderRoute;
   readonly transcript: readonly LiveProviderTurnMessage[];
+  readonly kind?: HarnessKind;
+  readonly settings?: HarnixSettings;
+  readonly acpAgentId?: string;
+  readonly acpPool?: HarnixAcpPool;
+  readonly sessionId?: string;
+  readonly cwd?: string;
   readonly invoker?: LiveProviderInvoker;
 }): LocalAgentClient {
   return new LocalAgentClient({
-    harness: new LiveProviderHarness({
-      route: options.route,
+    harness: new HarnixLiveHarness({
       transcript: options.transcript,
-      ...(options.invoker === undefined ? {} : { invoker: options.invoker })
-    })
+      ...(options.route === undefined ? {} : { route: options.route }),
+      ...(options.kind === undefined ? {} : { kind: options.kind }),
+      ...(options.settings === undefined ? {} : { settings: options.settings }),
+      ...(options.acpAgentId === undefined ? {} : { acpAgentId: options.acpAgentId }),
+      ...(options.acpPool === undefined ? {} : { acpPool: options.acpPool }),
+      ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+      ...(options.invoker === undefined ? {} : { invoker: options.invoker }),
+    }),
   });
 }
 
@@ -42,6 +78,8 @@ export const CHAT_SLICE_SYSTEM_PROMPT = 'You are Sage, a local workspace assista
 
 export function createLivePackageAgentClient(options: {
   readonly route: LiveProviderRoute;
+  readonly kind?: Exclude<HarnessKind, 'acp'>;
+  readonly settings?: HarnixSettings;
   readonly systemPrompt?: string;
   readonly maxOutputTokens?: number;
   readonly invoker?: LiveProviderInvoker;
@@ -52,23 +90,48 @@ export function createLivePackageAgentClient(options: {
   readonly toolConcurrency?: number;
 }): LocalAgentClient {
   return new LocalAgentClient({
-    harness: new LiveProviderHarness({
+    harness: new HarnixLiveHarness({
       route: options.route,
       transcript: [],
       turnInput: true,
       systemPrompt: options.systemPrompt ?? PACKAGE_RUN_SYSTEM_PROMPT,
+      ...(options.kind === undefined ? {} : { kind: options.kind }),
+      ...(options.settings === undefined ? {} : { settings: options.settings }),
       ...(options.maxOutputTokens === undefined ? {} : { maxOutputTokens: options.maxOutputTokens }),
       ...(options.invoker === undefined ? {} : { invoker: options.invoker }),
       ...(options.tools === undefined ? {} : { tools: options.tools }),
       ...(options.executeTool === undefined ? {} : { executeTool: options.executeTool }),
       ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
       ...(options.validateFinalOutput === undefined ? {} : { validateFinalOutput: options.validateFinalOutput }),
-      ...(options.toolConcurrency === undefined ? {} : { toolConcurrency: options.toolConcurrency })
-    })
+      ...(options.toolConcurrency === undefined ? {} : { toolConcurrency: options.toolConcurrency }),
+    }),
   });
 }
 
+export {
+  HARNESS_KINDS,
+  HarnixAcpCapacityError,
+  HarnixAcpPool,
+  HarnixError,
+  defaultHarnixSettings,
+  listHarnessDescriptors,
+  normalizeHarnixSettings,
+  probeHarness,
+  redactAcpAgents,
+  validateHarnixSettings,
+};
+
 export type {
+  AcpAgentEntry,
+  AcpAgentPermissionSettings,
+  AcpHarnessSettings,
+  HarnixSettings,
+  HarnessDescriptor,
+  HarnessHealthCheckDetail,
+  HarnessHealthCheckResult,
+  HarnessKind,
+  HarnessPermissionMode,
+  HarnessProviderCredentials,
   LiveProviderInvoker,
   LiveProviderProgressEvent,
   LiveProviderProgressObserver,
@@ -77,6 +140,10 @@ export type {
   LiveProviderToolExecutionResult,
   LiveProviderToolExecutor,
   LiveProviderToolSpec,
-  LiveProviderTurnMessage
+  LiveProviderTurnMessage,
+  NativeHarnessSettings,
+  PiHarnessSettings,
+  ProbeHarnessOptions,
+  RedactedAcpAgentEntry,
 };
 export * from './kernel.js';

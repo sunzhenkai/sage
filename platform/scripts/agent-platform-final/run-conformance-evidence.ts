@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalV1Fixture, deterministicReferenceEngineAdapterFactory } from '../../packages/agent-runtime-conformance/src/index.ts';
-import { piEngineAdapterFactory } from '../../packages/harness-pi/src/index.ts';
+import { harnixEngineAdapterFactory } from '../../packages/harness-harnix/src/index.ts';
 import { executeAuthorityFaultMatrix, explainReplay, rebuildProjection, runDualEngineSuite } from '../../packages/agent-platform-conformance/src/index.ts';
 import { createDurableCoordinatorHostActivities } from '../../apps/agent-worker/src/activities.ts';
 import { type BoundedRunOutcome, type BoundedRunReceipt, type ErrorCategory, type RetryDisposition } from '../../packages/agent-contracts/src/index.ts';
@@ -86,13 +86,13 @@ async function historyFixtureAudit() {
   return {status:fixtures.every(item=>item.status==='PASS')?'PASS':'BLOCKED',fixtureCount:fixtures.length,fixtures,negativeFixtures:manifest.negative,runner:'@temporalio/worker.Worker.runReplayHistory',reason:fixtures.every(item=>item.status==='PASS')?undefined:'TEMPORAL_HISTORY_FIXTURES_NOT_CAPTURED_OR_DIGEST_MISMATCH'};
 }
 
-const sourceDigest=await treeDigest(['packages/agent-platform-conformance/src','packages/agent-runtime-conformance/src','packages/harness-pi/src','examples/evidence-digest/src','apps/agent-worker/src/activities.ts','packages/temporal-workflows/src','packages/temporal-workflows/fixtures/replay']);
+const sourceDigest=await treeDigest(['packages/agent-platform-conformance/src','packages/agent-runtime-conformance/src','packages/harness-harnix/src','examples/evidence-digest/src','apps/agent-worker/src/activities.ts','packages/temporal-workflows/src','packages/temporal-workflows/fixtures/replay']);
 const toolDigest=hash(Buffer.concat([await readFile(join(platform,'package.json')),await readFile(join(platform,'pnpm-lock.yaml')),Buffer.from(process.version)]));
 const {stdout:head}=await exec('git',['rev-parse','HEAD'],{cwd:root});
 const {stdout:status}=await exec('git',['status','--porcelain=v1'],{cwd:root});
 const sourceState={head:head.trim(),worktreeDigest:hash(status),dirtyPathCount:status.split('\n').filter(Boolean).length};
 const startedAt=new Date().toISOString();
-const engine=await runDualEngineSuite(deterministicReferenceEngineAdapterFactory,piEngineAdapterFactory);
+const engine=await runDualEngineSuite(deterministicReferenceEngineAdapterFactory,harnixEngineAdapterFactory);
 const host=await executeHostScenarios();
 const faults=executeAuthorityFaultMatrix();
 const replay=explainReplay({releaseRef:'release://evidence-digest/v1',specRef:'spec://evidence-digest/v1',audit:{receiptRefs:['receipt://authorization','receipt://usage','receipt://effect'],artifactRefs:['artifact://result'],checkpointRefs:['checkpoint://sealed'],outcome:'COMPLETED'},observations:[{id:'1',kind:'authorization',reason:'signed policy'},{id:'2',kind:'budget',reason:'reservation committed'},{id:'3',kind:'effect',reason:'effect receipt committed'},{id:'4',kind:'checkpoint',reason:'sealed lineage'},{id:'5',kind:'terminal',reason:'history completed'}],modelRevisionImmutable:false});

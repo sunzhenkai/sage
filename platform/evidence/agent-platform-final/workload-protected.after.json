@@ -1,0 +1,214 @@
+{
+  "schemaVersion": "1",
+  "kind": "protected-path-manifest",
+  "phase": "after",
+  "head": "c558cfb28ac71ee294845cdffdbab6c92ba00b4d",
+  "capturedAt": "2026-12-04T09:38:59.551Z",
+  "dirtyState": true,
+  "worktreeStatusDigest": "sha256:562ac7e6eff7998312a1aa0f916659477e32d98ab5bfd71ab942f726fe9c001d",
+  "roots": [
+    "packages/agent-contracts/src",
+    "packages/platform-ports/src",
+    "packages/agent-lib/src/kernel.ts",
+    "packages/local-runtime/src",
+    "apps/agent-api/src/runtime.ts",
+    "apps/agent-worker/src/activities.ts",
+    "packages/task-domain/migrations",
+    "packages/temporal-workflows/src/coordinator-workflow.ts"
+  ],
+  "files": [
+    {
+      "path": "apps/agent-api/src/runtime.ts",
+      "mode": "666",
+      "bytes": 28370,
+      "digest": "sha256:91712ddf6ab481eb43d856bea5757f1fcfb8f33912185b0270c280186857858b"
+    },
+    {
+      "path": "apps/agent-worker/src/activities.ts",
+      "mode": "666",
+      "bytes": 46981,
+      "digest": "sha256:6fd739f305a9eab2fb36bad872387d1c2497fec8fc85233cf3033711db699783"
+    },
+    {
+      "path": "packages/agent-contracts/src/index.test.ts",
+      "mode": "666",
+      "bytes": 13746,
+      "digest": "sha256:c6e2e00983aeb15e5802c38cf2d8ba2c0cb936f266c82fbbe5afe8a0f6b96395"
+    },
+    {
+      "path": "packages/agent-contracts/src/index.ts",
+      "mode": "666",
+      "bytes": 23009,
+      "digest": "sha256:106cca28dfceb526067db8dc463d2a4a7ff94a435827cfd3bbde5d26c89e6fa9"
+    },
+    {
+      "path": "packages/agent-contracts/src/production-governance.test.ts",
+      "mode": "666",
+      "bytes": 1449,
+      "digest": "sha256:6da464bb98fea0baa024c671295737b5b93a5ae6a0479975f75502305a2a3895"
+    },
+    {
+      "path": "packages/agent-contracts/src/production-governance.ts",
+      "mode": "666",
+      "bytes": 11087,
+      "digest": "sha256:bf645ed55e0305dff094f6d1497c314d8701060aaff0e5fd1d4950e8028cf9e1"
+    },
+    {
+      "path": "packages/agent-lib/src/kernel.ts",
+      "mode": "666",
+      "bytes": 21461,
+      "digest": "sha256:fa924735abbf01f82e9dd98d3e52c377eaf244cb05e39696727b26a10c15272d"
+    },
+    {
+      "path": "packages/local-runtime/src/index.ts",
+      "mode": "666",
+      "bytes": 5432,
+      "digest": "sha256:0adf1dd5a4dc6ff0218c6916f804ae5ce3aae8682fa6f4f4e6d53c64e35b1686"
+    },
+    {
+      "path": "packages/local-runtime/src/kernel.test.ts",
+      "mode": "666",
+      "bytes": 3075,
+      "digest": "sha256:9491c3b4acdb8866370c97e18caa2dccfe161d70607c715a7c802dd3724e520e"
+    },
+    {
+      "path": "packages/local-runtime/src/kernel.ts",
+      "mode": "666",
+      "bytes": 6763,
+      "digest": "sha256:676777b6756dd5e1cef692f2f2c44d031f8d4d8113b20822b28492be8d455158"
+    },
+    {
+      "path": "packages/platform-ports/src/coordinator-conformance.ts",
+      "mode": "666",
+      "bytes": 5160,
+      "digest": "sha256:94415a816f47c635cda145f7aa27ef4e4e5b8e24102354df2389d5383ff32622"
+    },
+    {
+      "path": "packages/platform-ports/src/index.test.ts",
+      "mode": "666",
+      "bytes": 35436,
+      "digest": "sha256:fa7c50f2279118948eaed31b9a722fdbeff309196a85b2f182b31b99227c7d5d"
+    },
+    {
+      "path": "packages/platform-ports/src/index.ts",
+      "mode": "666",
+      "bytes": 68729,
+      "digest": "sha256:2ece87454f2373504a7cb2e2c3894608389dfb1b3f4c14e73c9ee5a97bc57205"
+    },
+    {
+      "path": "packages/platform-ports/src/production-governance.test.ts",
+      "mode": "666",
+      "bytes": 597,
+      "digest": "sha256:36e9d69da030ca5d9adc4b0e9f99a3c0f454adc82abfbfca414ff27dfcf4bc7e"
+    },
+    {
+      "path": "packages/platform-ports/src/production-governance.ts",
+      "mode": "666",
+      "bytes": 12961,
+      "digest": "sha256:6d340ff9db526e6e18f82fbd22eca3e077007cb8dc896a0592a702ac8a0b159b"
+    },
+    {
+      "path": "packages/platform-ports/src/runtime.ts",
+      "mode": "666",
+      "bytes": 9470,
+      "digest": "sha256:d2254673a9e363e3ac9ce0a8db239a60e040782a5ec06836a068c5daa1cea36a"
+    },
+    {
+      "path": "packages/platform-ports/src/schedule.test.ts",
+      "mode": "666",
+      "bytes": 4057,
+      "digest": "sha256:e0b360248ac72503365a1e6db27ad7b7071e97ab6d000869eaeef05efb643b36"
+    },
+    {
+      "path": "packages/task-domain/migrations/001_task_store.sql",
+      "mode": "666",
+      "bytes": 10689,
+      "digest": "sha256:5a326d99e4ff40953c72c5b1e197ef61361f82c115f8020f695c3ff8b77a00dc"
+    },
+    {
+      "path": "packages/task-domain/migrations/002_durable_coordinator_task_persistence.sql",
+      "mode": "666",
+      "bytes": 9314,
+      "digest": "sha256:99b6c7dba9e6ba1fa1ae86cae906c4a6e2c23b37e52f7dd6bf36978a37be5d8d"
+    },
+    {
+      "path": "packages/task-domain/migrations/003_task_package_input.sql",
+      "mode": "666",
+      "bytes": 851,
+      "digest": "sha256:a87deadbc42d166d6e514d34a342997d989bc31c17d181c82de3ddd082c51d75"
+    },
+    {
+      "path": "packages/task-domain/migrations/004_task_run_output.sql",
+      "mode": "666",
+      "bytes": 724,
+      "digest": "sha256:1af3bc99119d31130fe396ac74812e4a7cb2b39cf9e2f24558c2d91ea34953b5"
+    },
+    {
+      "path": "packages/task-domain/migrations/005_run_agent_settings.sql",
+      "mode": "666",
+      "bytes": 517,
+      "digest": "sha256:ff53306238c16f85bb08fdafb6b14ef1288da518c5cc77b8b24c5891ef6b663d"
+    },
+    {
+      "path": "packages/task-domain/migrations/006_provider_connections.sql",
+      "mode": "666",
+      "bytes": 1840,
+      "digest": "sha256:541c8b5c46e3f0b4ff2e5acba6f25b738c5f498105ebc0dde32d8ade855540bd"
+    },
+    {
+      "path": "packages/task-domain/migrations/007_task_package_run_contract.sql",
+      "mode": "666",
+      "bytes": 267,
+      "digest": "sha256:cbad11cea44a08a17718c5528ee01b705a3693330084ea7c241cfc8ebb17250b"
+    },
+    {
+      "path": "packages/task-domain/migrations/008_output_package_and_failure.sql",
+      "mode": "666",
+      "bytes": 1557,
+      "digest": "sha256:1e799fe82270dd4eee988dafd590a8e860047fb8b0173c41dc8525c42261938d"
+    },
+    {
+      "path": "packages/task-domain/migrations/009_provider_connection_models.sql",
+      "mode": "666",
+      "bytes": 517,
+      "digest": "sha256:b27ef8ad70c9e1fbceefe8c2d39f1e4e328c683515eef358070dce29e7a4590b"
+    },
+    {
+      "path": "packages/task-domain/migrations/010_task_state_generation.sql",
+      "mode": "666",
+      "bytes": 779,
+      "digest": "sha256:687ff57c2c74d1f96221688fac768e24deda4629a4afa23a4582ab900c2681fc"
+    },
+    {
+      "path": "packages/task-domain/migrations/011_artifact_role.sql",
+      "mode": "666",
+      "bytes": 997,
+      "digest": "sha256:819cb393807e95f0d1d4d6dfae5173d71392c751b11cbb0ea6d619a7424ef318"
+    },
+    {
+      "path": "packages/task-domain/migrations/012_ssh_targets.sql",
+      "mode": "666",
+      "bytes": 832,
+      "digest": "sha256:59414d36fe8be01012f4bd17b897aa044a507284e0267a91ddf56e5ee470c98f"
+    },
+    {
+      "path": "packages/task-domain/migrations/013_net_probe_rules.sql",
+      "mode": "666",
+      "bytes": 403,
+      "digest": "sha256:e7a9718ef0dda1ffe74977891896401db211cef0504a8f37f794cadd2d96400c"
+    },
+    {
+      "path": "packages/temporal-workflows/src/coordinator-workflow.ts",
+      "mode": "666",
+      "bytes": 18042,
+      "digest": "sha256:3216d74e404a5915a0b1e4ef200981ba2fcf93a31a1f833bd156aab7066afe43"
+    }
+  ],
+  "treeDigest": "sha256:0a52d17d18f8200ea9262e75f925a6e082c5f321e857bb6b3e1e304f46faabae",
+  "provenance": {
+    "immutable": false,
+    "historicalAnchorAvailable": false,
+    "status": "CURRENT",
+    "reason": "POST_WORKLOAD_SNAPSHOT"
+  }
+}

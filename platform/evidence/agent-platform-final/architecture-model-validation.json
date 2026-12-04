@@ -10,10 +10,10 @@
   "authorityCount": 11,
   "trustBoundaryCount": 5,
   "errors": [],
-  "modelDigest": "sha256:9a205ddb1e533110b6fcd562c421bc6fa3c002595e3c4f98b7c4ac156c883fd2",
+  "modelDigest": "sha256:b83381ec07e50a4a2a77069adb8f63140e278edd80b54b451db56709cc630a5b",
   "schemaDigest": "sha256:ec23fe3f0a9f5fbb7024341ab693097183f95a5b3948a2f6690b335398671fd9",
-  "sourceDigest": "sha256:9a205ddb1e533110b6fcd562c421bc6fa3c002595e3c4f98b7c4ac156c883fd2",
-  "toolDigest": "sha256:615a886b8b64d8fa078866d1e5da007c31c9088effdb9684eb873b16162bebde",
-  "validatedAt": "2026-10-20T11:31:36.387Z",
-  "contentDigest": "sha256:244f054688748ec5f5455724a7b5dc10727d59ea5f71916278531caf9f2772aa"
+  "sourceDigest": "sha256:b83381ec07e50a4a2a77069adb8f63140e278edd80b54b451db56709cc630a5b",
+  "toolDigest": "sha256:e5f6937ec3396f886d0393bd08b5cb289a16eb4c80ff2c34c253b9a87609d67b",
+  "validatedAt": "2026-12-04T09:39:35.986Z",
+  "contentDigest": "sha256:f0f19928016977d060bcbbe3eb5711bf2315c35af4f518d2d8294e25c1d063a1"
 }

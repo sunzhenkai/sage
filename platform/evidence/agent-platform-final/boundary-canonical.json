@@ -1,0 +1,121 @@
+{
+  "schemaVersion": "1",
+  "sourceRevision": "c558cfb28ac71ee294845cdffdbab6c92ba00b4d",
+  "sourceDigest": "sha256:a4bc90abcbe79d8165bd3667137a4851d17d8980f18a4bc9ceb22e5f5ac25141",
+  "toolDigest": "sha256:e5f6937ec3396f886d0393bd08b5cb289a16eb4c80ff2c34c253b9a87609d67b",
+  "generatedAt": "2026-12-04T09:39:35.403Z",
+  "caseId": "apgv/boundary/v1/canonical",
+  "scannedRoots": [
+    "packages/agent-contracts/src",
+    "packages/platform-ports/src",
+    "packages/agent-platform-conformance/src"
+  ],
+  "packageGraph": [
+    {
+      "name": "@sage/agent-contracts",
+      "path": "packages/agent-contracts",
+      "dependencies": [
+        "typebox"
+      ],
+      "devDependencies": [],
+      "resolved": [
+        {
+          "name": "typebox",
+          "kind": "production",
+          "resolvedPath": null
+        }
+      ]
+    },
+    {
+      "name": "@sage/agent-lib",
+      "path": "packages/agent-lib",
+      "dependencies": [
+        "@sage/agent-contracts",
+        "@sage/platform-ports"
+      ],
+      "devDependencies": [],
+      "resolved": [
+        {
+          "name": "@sage/agent-contracts",
+          "kind": "production",
+          "resolvedPath": "packages/agent-contracts"
+        },
+        {
+          "name": "@sage/platform-ports",
+          "kind": "production",
+          "resolvedPath": "packages/platform-ports"
+        }
+      ]
+    },
+    {
+      "name": "@sage/agent-platform-conformance",
+      "path": "packages/agent-platform-conformance",
+      "dependencies": [
+        "@sage/agent-runtime-conformance"
+      ],
+      "devDependencies": [],
+      "resolved": [
+        {
+          "name": "@sage/agent-runtime-conformance",
+          "kind": "production",
+          "resolvedPath": "packages/agent-runtime-conformance"
+        }
+      ]
+    },
+    {
+      "name": "@sage/agent-runtime-conformance",
+      "path": "packages/agent-runtime-conformance",
+      "dependencies": [
+        "@sage/agent-contracts",
+        "@sage/agent-lib"
+      ],
+      "devDependencies": [],
+      "resolved": [
+        {
+          "name": "@sage/agent-contracts",
+          "kind": "production",
+          "resolvedPath": "packages/agent-contracts"
+        },
+        {
+          "name": "@sage/agent-lib",
+          "kind": "production",
+          "resolvedPath": "packages/agent-lib"
+        }
+      ]
+    },
+    {
+      "name": "@sage/platform-ports",
+      "path": "packages/platform-ports",
+      "dependencies": [
+        "@sage/agent-contracts",
+        "typebox"
+      ],
+      "devDependencies": [],
+      "resolved": [
+        {
+          "name": "@sage/agent-contracts",
+          "kind": "production",
+          "resolvedPath": "packages/agent-contracts"
+        },
+        {
+          "name": "typebox",
+          "kind": "production",
+          "resolvedPath": null
+        }
+      ]
+    }
+  ],
+  "allowlist": {
+    "schemaVersion": "1",
+    "exceptions": [],
+    "requirements": {
+      "owner": true,
+      "reason": true,
+      "expiresAt": true,
+      "finalCoreLeakageExemptible": false
+    }
+  },
+  "violations": [],
+  "status": "PASS",
+  "contentDigest": "sha256:2fa32ae83a1a30817c30a4d62f5e353a86f08cf7e7413eb7d2e5cd399c738c4f"
+}

@@ -1,5 +1,5 @@
 {
-  "name": "@sage/harness-pi",
+  "name": "@sage/harness-harnix",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,8 +8,7 @@
   "dependencies": {
     "@sage/agent-contracts": "workspace:*",
     "@sage/agent-lib": "workspace:*",
-    "@mariozechner/pi-agent-core": "0.73.1",
-    "@mariozechner/pi-ai": "0.73.1"
+    "harnix": "file:../../vendor/harnix/harnix.tgz"
   },
   "devDependencies": {
     "@sage/agent-runtime-conformance": "workspace:*"

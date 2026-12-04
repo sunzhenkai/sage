@@ -7,7 +7,7 @@
   "dependencies": {
     "@sage/agent-client": "workspace:*",
     "@sage/agent-contracts": "workspace:*",
-    "@sage/harness-pi": "workspace:*",
+    "@sage/harness-harnix": "workspace:*",
     "@sage/local-fakes": "workspace:*"
   }
 }

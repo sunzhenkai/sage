@@ -14,7 +14,7 @@
     "test": "vitest run --exclude '**/dist/**' --exclude '**/dist-types/**' --exclude 'examples/workflow-durability-integration/src/workflow-durability.integration.test.ts' --exclude 'examples/trusted-routing-integration/src/trusted-routing.integration.test.ts'",
     "build": "pnpm -r --if-present build",
     "lint": "eslint . --max-warnings=0",
-    "check:deps": "node scripts/check-dependencies.mjs && node scripts/check-agent-client-boundaries.mjs && node scripts/check-pi-boundaries.mjs && node scripts/check-chat-boundaries.mjs",
+    "check:deps": "node scripts/check-dependencies.mjs && node scripts/check-agent-client-boundaries.mjs && node scripts/check-harness-boundaries.mjs && node scripts/check-chat-boundaries.mjs",
     "check:reference-workload": "node scripts/check-reference-workload-boundaries.mjs",
     "scan:operations:fixtures": "node scripts/operations/fixture-scanner.mjs fixtures/operations",
     "scan:data-boundary:fixtures": "node scripts/data-boundary/scanner.mjs fixtures/data-boundary fixtures/reference-workload/controlled-summary/agent-package.json",
@@ -38,7 +38,6 @@
     "smoke:local": "node scripts/smoke-local-stack.mjs",
     "smoke:models-dev-live": "SAGE_MODELS_DEV_LIVE_SMOKE=1 vitest run packages/provider-catalog/src/source.live.test.ts",
     "check": "pnpm lint && pnpm check:deps && pnpm typecheck && pnpm test && pnpm build",
-    "spike:pi": "vitest run spikes/pi-capabilities.test.ts",
     "spike:temporal": "vitest run spikes/temporal-capabilities.test.ts",
     "spike:temporal:integration": "tsx spikes/temporal-integration.ts",
     "test:agent-state:integration": "docker compose up -d --wait postgres && AGENT_STATE_POSTGRES_URL=${AGENT_STATE_POSTGRES_URL:-postgres://sage:sage-local-only@127.0.0.1:${SAGE_POSTGRES_PORT:-15432}/sage} vitest run packages/agent-state-postgres/src/index.integration.test.ts packages/local-fakes/src/index.test.ts packages/tool-runtime/src/index.test.ts",
@@ -49,11 +48,18 @@
     "test:schedules:integration": "SAGE_TEMPORAL_ADDRESS=${SAGE_TEMPORAL_ADDRESS:-127.0.0.1:17233} vitest run packages/temporal-schedules/src/adapter.temporal.integration.test.ts",
     "test:schedules:exercises": "vitest run scripts/schedules/soak.exercise.test.ts", "test:schedules:unit": "vitest run packages/temporal-schedules/src/index.test.ts packages/local-fakes/src/schedule-store.test.ts packages/app-contracts/src/index.test.ts packages/agent-state-postgres/src/runtime-migration.test.ts"
   },
+  "pnpm": {
+    "overrides": {
+      "@harnix/core": "file:./vendor/harnix/harnix-core.tgz",
+      "@harnix/native": "file:./vendor/harnix/harnix-native.tgz",
+      "@harnix/pi": "file:./vendor/harnix/harnix-pi.tgz",
+      "@harnix/acp": "file:./vendor/harnix/harnix-acp.tgz",
+      "@harnix/tools-web": "file:./vendor/harnix/harnix-tools-web.tgz"
+    }
+  },
   "devDependencies": {
     "@eslint/js": "9.39.2",
     "@grpc/grpc-js": "1.14.4",
-    "@mariozechner/pi-agent-core": "0.73.1",
-    "@mariozechner/pi-ai": "0.73.1",
     "@temporalio/activity": "1.22.0",
     "@temporalio/client": "1.22.0",
     "@temporalio/common": "1.22.0",

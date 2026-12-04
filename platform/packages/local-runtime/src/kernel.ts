@@ -9,7 +9,7 @@ import {
   type EngineAdapter,
   type KernelEngineResult,
 } from '@sage/agent-lib';
-import { PiHarness } from '@sage/harness-pi';
+import { HarnixEngineAdapter } from '@sage/harness-harnix';
 import {
   DeterministicCapabilityBroker,
   DeterministicContextResolver,
@@ -124,14 +124,14 @@ export function createLocalKernelComposition(options: LocalKernelCompositionOpti
     capabilityAuthority,
     artifacts: adapters.artifacts
   });
-  const pi = new PiHarness();
+  const engineAdapter = new HarnixEngineAdapter();
   const engine: EngineAdapter<KernelEngineResult> = {
-    engineId: pi.engineId,
-    engineCodec: pi.engineCodec,
-    runtimeContractMajor: pi.runtimeContractMajor,
-    requiredCallbacks: pi.requiredCallbacks,
+    engineId: engineAdapter.engineId,
+    engineCodec: engineAdapter.engineCodec,
+    runtimeContractMajor: engineAdapter.runtimeContractMajor,
+    requiredCallbacks: engineAdapter.requiredCallbacks,
     run: async (input) => {
-      const result = await pi.run(input);
+      const result = await engineAdapter.run(input);
       const receiptRefs = [result.contextReceiptRef, result.modelReceiptRef, ...(result.effectReceiptRef === undefined ? [] : [result.effectReceiptRef])].sort();
       return {
         receiptRef: `receipt://kernel/${sha256Digest({ invocationId: input.envelope.invocationId, receiptRefs }).slice(7)}`,

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "1",
+  "sourceRevision": "c558cfb28ac71ee294845cdffdbab6c92ba00b4d",
+  "sourceDigest": "sha256:a4bc90abcbe79d8165bd3667137a4851d17d8980f18a4bc9ceb22e5f5ac25141",
+  "toolDigest": "sha256:e5f6937ec3396f886d0393bd08b5cb289a16eb4c80ff2c34c253b9a87609d67b",
+  "generatedAt": "2026-12-04T09:39:35.625Z",
+  "caseId": "apgv/boundary/v1/public-surfaces",
+  "layers": [
+    "TypeScript-AST",
+    "resolved-package-graph",
+    "schema-json",
+    "built-public-d.ts"
+  ],
+  "scannedRoots": [
+    "packages/agent-contracts/src",
+    "packages/platform-ports/src",
+    "packages/agent-platform-conformance/src",
+    "packages/agent-contracts/dist",
+    "packages/platform-ports/dist",
+    "packages/agent-platform-conformance/dist"
+  ],
+  "violations": [],
+  "status": "PASS",
+  "contentDigest": "sha256:b0035fb17ae7ff5d1f48bf7cdec934cc28bf6ddaa3f405a81620377c8eef8be7"
+}

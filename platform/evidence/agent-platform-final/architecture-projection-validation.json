@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1",
+  "sourceRevision": "c558cfb28ac71ee294845cdffdbab6c92ba00b4d",
+  "sourceDigest": "sha256:a4bc90abcbe79d8165bd3667137a4851d17d8980f18a4bc9ceb22e5f5ac25141",
+  "toolDigest": "sha256:e5f6937ec3396f886d0393bd08b5cb289a16eb4c80ff2c34c253b9a87609d67b",
+  "generatedAt": "2026-12-04T09:39:36.145Z",
+  "caseId": "apgv/architecture/v1/runtime-projection",
+  "modelDigest": "sha256:b83381ec07e50a4a2a77069adb8f63140e278edd80b54b451db56709cc630a5b",
+  "dslDigest": "sha256:98a9343b009d6d35ab84f5b50257129ef94b13ed07a2610bd7652e617f4b4dca",
+  "renderDigest": "sha256:d025efee8a73e564c2829f4d1770457dce934b0b8b9f18b683ca976548260e04",
+  "viewCount": 3,
+  "nodeCount": 26,
+  "edgeCount": 33,
+  "missingNodes": [],
+  "missingEdges": [],
+  "deterministicDigest": "sha256:98a9343b009d6d35ab84f5b50257129ef94b13ed07a2610bd7652e617f4b4dca",
+  "status": "PASS",
+  "contentDigest": "sha256:ec83f54a0372824b56b530b33b4190f9f861fb01461c6adf8b4cde6bb127e583"
+}

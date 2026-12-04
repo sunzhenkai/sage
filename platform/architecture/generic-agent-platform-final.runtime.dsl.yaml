@@ -2,7 +2,7 @@
   "schemaVersion": "1",
   "generator": "agent-platform-final@1",
   "modelId": "generic-agent-platform-final",
-  "modelDigest": "sha256:9a205ddb1e533110b6fcd562c421bc6fa3c002595e3c4f98b7c4ac156c883fd2",
+  "modelDigest": "sha256:b83381ec07e50a4a2a77069adb8f63140e278edd80b54b451db56709cc630a5b",
   "status": "draft",
   "admission": "blocked",
   "trustBoundaries": [
@@ -29,7 +29,7 @@
         "host.interactive",
         "host.durable",
         "runtime.kernel",
-        "engine.pi",
+        "engine.harnix",
         "broker.model",
         "broker.capability",
         "broker.context",
@@ -122,7 +122,7 @@
           "owner": "Agent Core"
         },
         {
-          "id": "engine.pi",
+          "id": "engine.harnix",
           "kind": "adapter",
           "owner": "Agent Core"
         },
@@ -207,9 +207,9 @@
           "kind": "authority-write"
         },
         {
-          "id": "edge.kernel-pi",
+          "id": "edge.kernel-harnix",
           "from": "runtime.kernel",
-          "to": "engine.pi",
+          "to": "engine.harnix",
           "kind": "adapter"
         },
         {
@@ -219,20 +219,20 @@
           "kind": "test-adapter"
         },
         {
-          "id": "edge.pi-model",
-          "from": "engine.pi",
+          "id": "edge.harnix-model",
+          "from": "engine.harnix",
           "to": "broker.model",
           "kind": "callback"
         },
         {
-          "id": "edge.pi-capability",
-          "from": "engine.pi",
+          "id": "edge.harnix-capability",
+          "from": "engine.harnix",
           "to": "broker.capability",
           "kind": "callback"
         },
         {
-          "id": "edge.pi-context",
-          "from": "engine.pi",
+          "id": "edge.harnix-context",
+          "from": "engine.harnix",
           "to": "broker.context",
           "kind": "callback"
         },
@@ -618,9 +618,9 @@
           "kind": "authority-write"
         },
         {
-          "id": "edge.kernel-pi",
+          "id": "edge.kernel-harnix",
           "from": "runtime.kernel",
-          "to": "engine.pi",
+          "to": "engine.harnix",
           "kind": "adapter"
         },
         {
@@ -630,20 +630,20 @@
           "kind": "test-adapter"
         },
         {
-          "id": "edge.pi-model",
-          "from": "engine.pi",
+          "id": "edge.harnix-model",
+          "from": "engine.harnix",
           "to": "broker.model",
           "kind": "callback"
         },
         {
-          "id": "edge.pi-capability",
-          "from": "engine.pi",
+          "id": "edge.harnix-capability",
+          "from": "engine.harnix",
           "to": "broker.capability",
           "kind": "callback"
         },
         {
-          "id": "edge.pi-context",
-          "from": "engine.pi",
+          "id": "edge.harnix-context",
+          "from": "engine.harnix",
           "to": "broker.context",
           "kind": "callback"
         },
@@ -770,5 +770,5 @@
       ]
     }
   ],
-  "contentDigest": "sha256:6cc8b6bf4ae9438263186ef4d9e883ebd0baad89903f1d869f0bfade3df4c48b"
+  "contentDigest": "sha256:98a9343b009d6d35ab84f5b50257129ef94b13ed07a2610bd7652e617f4b4dca"
 }

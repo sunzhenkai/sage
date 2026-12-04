@@ -24,7 +24,6 @@
     "@sage/agent-run-admission": "workspace:*",
     "@sage/agent-state-postgres": "workspace:*",
     "@sage/chat-domain": "workspace:*",
-    "@sage/harness-pi": "workspace:*",
     "@sage/local-fakes": "workspace:*",
     "@sage/local-runtime": "workspace:*",
     "@sage/observability": "workspace:*",

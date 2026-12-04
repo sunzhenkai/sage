@@ -3,7 +3,8 @@ import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
 const targets = ['packages/chat-domain', 'apps/agent-api'];
-const forbiddenImports = ['@mariozechner/pi-', '@sage/agent-lib', '@sage/harness-pi'];
+const forbiddenImports = ['@mariozechner/pi-', '@sage/agent-lib', '@sage/harness-pi', '@sage/harness-harnix', '@harnix/'];
+const forbiddenExactHarnix = /(?:from\s+|import\s*\(|require\s*\()\s*['"]harnix['"]|"harnix"\s*:/;
 const failures = [];
 
 async function files(directory) {
@@ -20,6 +21,7 @@ for (const target of targets) {
   for (const file of await files(join(root, target))) {
     const text = await readFile(file, 'utf8');
     for (const forbidden of forbiddenImports) if (text.includes(forbidden)) failures.push(`${target}: forbidden Chat dependency ${forbidden} in ${file}`);
+    if (forbiddenExactHarnix.test(text)) failures.push(`${target}: forbidden Chat dependency harnix in ${file}`);
     if (/while\s*\([^)]*turn/i.test(text) || /executeTurn\s*\(/.test(text)) failures.push(`${target}: possible copied Agent Loop in ${file}`);
   }
 }

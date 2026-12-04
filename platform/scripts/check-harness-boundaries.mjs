@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 const root = new URL('..', import.meta.url).pathname;
 const piSdkPrefixes = ['@mariozechner/pi-'];
+const harnixPrefixes = ['harnix', '@harnix/'];
 const forbiddenExternalPrefixes = [
   '@modelcontextprotocol/',
   '@aws-sdk/',
@@ -16,7 +17,7 @@ const forbiddenExternalPrefixes = [
   'prisma',
   '@prisma/',
   'typeorm',
-  'drizzle-orm'
+  'drizzle-orm',
 ];
 const forbiddenPackages = new Set([
   'agent-state-postgres',
@@ -26,7 +27,7 @@ const forbiddenPackages = new Set([
   'provider-catalog',
   'tool-runtime',
   'temporal-routing',
-  'temporal-workflows'
+  'temporal-workflows',
 ]);
 const forbiddenSerializedKeys = [
   'providerClient',
@@ -38,7 +39,7 @@ const forbiddenSerializedKeys = [
   'ledgerWriter',
   'receiptWriter',
   'grantAuthority',
-  'budgetAuthority'
+  'budgetAuthority',
 ];
 
 async function walk(directory) {
@@ -51,7 +52,7 @@ async function walk(directory) {
   const files = [];
   for (const entry of entries) {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...await walk(path));
+    if (entry.isDirectory()) files.push(...(await walk(path)));
     else if (/\.[cm]?[jt]sx?$/.test(entry.name)) files.push(path);
   }
   return files;
@@ -65,7 +66,7 @@ function manifestDependencies(manifest) {
   return new Set([
     ...Object.keys(manifest.dependencies ?? {}),
     ...Object.keys(manifest.devDependencies ?? {}),
-    ...Object.keys(manifest.peerDependencies ?? {})
+    ...Object.keys(manifest.peerDependencies ?? {}),
   ]);
 }
 
@@ -80,41 +81,54 @@ function serializedKeys(text) {
   return keys;
 }
 
-export function findPiBoundaryViolations({ packageName, normalized, text, manifest, isManifest = false }) {
+export function findHarnessBoundaryViolations({ packageName, normalized, text, manifest, isManifest = false }) {
   const failures = [];
   const dependencies = manifestDependencies(manifest);
 
   if (isManifest) {
-    const piDependencies = [...dependencies].filter((dependency) => startsWithAny(dependency, piSdkPrefixes));
-    if (packageName !== 'harness-pi') {
-      for (const dependency of piDependencies) failures.push(`${normalized}: Pi SDK dependency is restricted to @sage/harness-pi: ${dependency}`);
+    for (const dependency of dependencies) {
+      if (startsWithAny(dependency, piSdkPrefixes)) {
+        failures.push(`${normalized}: Direct Pi SDK dependency is forbidden across all packages: ${dependency}`);
+      }
+      if (startsWithAny(dependency, harnixPrefixes) && packageName !== 'harness-harnix') {
+        failures.push(`${normalized}: Harnix SDK dependency is restricted to @sage/harness-harnix: ${dependency}`);
+      }
     }
     return failures;
   }
 
   const specifiers = importedSpecifiers(text);
   for (const specifier of specifiers) {
-    if (startsWithAny(specifier, piSdkPrefixes) && packageName !== 'harness-pi') {
-      failures.push(`${normalized}: Pi SDK import is restricted to packages/harness-pi: ${specifier}`);
+    if (startsWithAny(specifier, piSdkPrefixes)) {
+      failures.push(`${normalized}: Direct Pi SDK import is forbidden across all packages: ${specifier}`);
     }
-    if (packageName === 'harness-pi') {
-      if (startsWithAny(specifier, forbiddenExternalPrefixes)) failures.push(`${normalized}: forbidden Pi adapter import ${specifier}`);
+    if (startsWithAny(specifier, harnixPrefixes) && packageName !== 'harness-harnix') {
+      failures.push(`${normalized}: Harnix SDK import is restricted to packages/harness-harnix: ${specifier}`);
+    }
+    if (packageName === 'harness-harnix') {
+      if (startsWithAny(specifier, forbiddenExternalPrefixes)) {
+        failures.push(`${normalized}: forbidden Harnix adapter import ${specifier}`);
+      }
       if (specifier.startsWith('@sage/')) {
         const dependency = specifier.slice('@sage/'.length).split('/')[0];
-        if (forbiddenPackages.has(dependency)) failures.push(`${normalized}: Pi adapter may not depend on @sage/${dependency}`);
+        if (forbiddenPackages.has(dependency)) {
+          failures.push(`${normalized}: Harnix adapter may not depend on @sage/${dependency}`);
+        }
       }
     }
   }
 
-  if (packageName === 'harness-pi') {
+  if (packageName === 'harness-harnix') {
     for (const key of serializedKeys(text)) {
-      if (forbiddenSerializedKeys.includes(key)) failures.push(`${normalized}: Pi adapter exposes forbidden authority field ${key}`);
+      if (forbiddenSerializedKeys.includes(key)) {
+        failures.push(`${normalized}: Harnix adapter exposes forbidden authority field ${key}`);
+      }
     }
   }
   return failures;
 }
 
-export async function checkPiBoundaries({ workspaceRoot = root } = {}) {
+export async function checkHarnessBoundaries({ workspaceRoot = root } = {}) {
   const failures = [];
   const packageEntries = await readdir(join(workspaceRoot, 'packages'), { withFileTypes: true });
   for (const entry of packageEntries) {
@@ -127,21 +141,25 @@ export async function checkPiBoundaries({ workspaceRoot = root } = {}) {
     } catch {
       continue;
     }
-    failures.push(...findPiBoundaryViolations({
-      packageName,
-      normalized: relative(workspaceRoot, join(packageDirectory, 'package.json')).replaceAll('\\', '/'),
-      text: JSON.stringify(manifest),
-      manifest,
-      isManifest: true
-    }));
+    failures.push(
+      ...findHarnessBoundaryViolations({
+        packageName,
+        normalized: relative(workspaceRoot, join(packageDirectory, 'package.json')).replaceAll('\\', '/'),
+        text: JSON.stringify(manifest),
+        manifest,
+        isManifest: true,
+      })
+    );
     for (const file of await walk(join(packageDirectory, 'src'))) {
       const normalized = relative(workspaceRoot, file).replaceAll('\\', '/');
-      failures.push(...findPiBoundaryViolations({
-        packageName,
-        normalized,
-        text: await readFile(file, 'utf8'),
-        manifest
-      }));
+      failures.push(
+        ...findHarnessBoundaryViolations({
+          packageName,
+          normalized,
+          text: await readFile(file, 'utf8'),
+          manifest,
+        })
+      );
     }
   }
   return failures;
@@ -149,10 +167,10 @@ export async function checkPiBoundaries({ workspaceRoot = root } = {}) {
 
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (invokedDirectly) {
-  const failures = await checkPiBoundaries();
+  const failures = await checkHarnessBoundaries();
   if (failures.length > 0) {
-    console.error(`Pi dependency/import boundary violations:\n${failures.map((failure) => `- ${failure}`).join('\n')}`);
+    console.error(`Harness dependency/import boundary violations:\n${failures.map((failure) => `- ${failure}`).join('\n')}`);
     process.exit(1);
   }
-  console.log('Pi dependency/import boundaries: OK');
+  console.log('Harness dependency/import boundaries: OK');
 }

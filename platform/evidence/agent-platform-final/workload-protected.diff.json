@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "1",
+  "caseId": "apgv/workload/v1/protected-diff",
+  "status": "BLOCKED",
+  "changed": [],
+  "renames": [],
+  "beforeDigest": "sha256:0a52d17d18f8200ea9262e75f925a6e082c5f321e857bb6b3e1e304f46faabae",
+  "afterDigest": "sha256:0a52d17d18f8200ea9262e75f925a6e082c5f321e857bb6b3e1e304f46faabae",
+  "protectedFileCount": 31,
+  "observedAt": "2026-12-04T09:38:59.552Z",
+  "sourceDigest": "sha256:3778f2c67ecab186799895610bfd480da317d595f75b08d35bc2f355fbb59f98",
+  "toolDigest": "sha256:fc2601cd6de5869959c2e57ecbb31c1e2d4ab39335b740b7be5a66449735d252",
+  "reason": "PRE_WORKLOAD_SNAPSHOT_NOT_AVAILABLE_AFTER_IMPLEMENTATION",
+  "contentDigest": "sha256:acfae6e79b44774ed8a506a47db7b09641e8410a083948a9b849fb6c66ea6392"
+}

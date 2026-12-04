@@ -11,7 +11,7 @@ flowchart LR
   control_admission["control.admission"]
   control_release["control.release"]
   coordinator_lifecycle["coordinator.lifecycle"]
-  engine_pi["engine.pi"]
+  engine_harnix["engine.harnix"]
   engine_reference["engine.reference"]
   host_durable["host.durable"]
   host_interactive["host.interactive"]
@@ -43,19 +43,19 @@ flowchart LR
   coordinator_lifecycle -->|bounded-telemetry| service_observability
   host_durable -->|invoke| runtime_kernel
   store_effect -->|derive| projection_product
+  engine_harnix -->|callback| broker_capability
+  engine_harnix -->|callback| broker_context
+  engine_harnix -->|callback| broker_model
   store_history -->|derive| projection_product
   host_interactive -->|invoke| runtime_kernel
   runtime_kernel -->|authority-port| store_artifact
   runtime_kernel -->|candidate| store_checkpoint
   runtime_kernel -->|reserve-commit| store_consumption
   runtime_kernel -->|claim-commit| store_effect
-  runtime_kernel -->|adapter| engine_pi
+  runtime_kernel -->|adapter| engine_harnix
   runtime_kernel -->|authorize| service_policy
   runtime_kernel -->|test-adapter| engine_reference
   broker_model -->|egress| provider_external
-  engine_pi -->|callback| broker_capability
-  engine_pi -->|callback| broker_context
-  engine_pi -->|callback| broker_model
   service_policy -->|verify| service_approval
   reconciler_authority -->|read| store_history
   reconciler_authority -->|repair| projection_product
@@ -65,5 +65,5 @@ flowchart LR
   store_consumption -->|derive| projection_product
 ```
 
-Model digest: `sha256:830d4046e44bcef1a1aad015eaaa6d7b5e0e0131569b4e1ec11c9459b485445a`
-DSL digest: `sha256:6ec4daedc6517523a77591d7ea0f6479af86665273d6fc1b3bdf33b0ffd94009`
+Model digest: `sha256:b83381ec07e50a4a2a77069adb8f63140e278edd80b54b451db56709cc630a5b`  
+DSL digest: `sha256:98a9343b009d6d35ab84f5b50257129ef94b13ed07a2610bd7652e617f4b4dca`

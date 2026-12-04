@@ -63,7 +63,7 @@
       ]
     },
     {
-      "id": "engine.pi",
+      "id": "engine.harnix",
       "kind": "adapter",
       "owner": "Agent Core",
       "deployment": "host-process",
@@ -349,7 +349,7 @@
         "host.interactive",
         "host.durable",
         "runtime.kernel",
-        "engine.pi",
+        "engine.harnix",
         "broker.model",
         "broker.capability",
         "broker.context",
@@ -430,9 +430,9 @@
       "kind": "authority-write"
     },
     {
-      "id": "edge.kernel-pi",
+      "id": "edge.kernel-harnix",
       "from": "runtime.kernel",
-      "to": "engine.pi",
+      "to": "engine.harnix",
       "kind": "adapter"
     },
     {
@@ -442,20 +442,20 @@
       "kind": "test-adapter"
     },
     {
-      "id": "edge.pi-model",
-      "from": "engine.pi",
+      "id": "edge.harnix-model",
+      "from": "engine.harnix",
       "to": "broker.model",
       "kind": "callback"
     },
     {
-      "id": "edge.pi-capability",
-      "from": "engine.pi",
+      "id": "edge.harnix-capability",
+      "from": "engine.harnix",
       "to": "broker.capability",
       "kind": "callback"
     },
     {
-      "id": "edge.pi-context",
-      "from": "engine.pi",
+      "id": "edge.harnix-context",
+      "from": "engine.harnix",
       "to": "broker.context",
       "kind": "callback"
     },

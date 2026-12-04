@@ -4,6 +4,13 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@harnix/core': file:./vendor/harnix/harnix-core.tgz
+  '@harnix/native': file:./vendor/harnix/harnix-native.tgz
+  '@harnix/pi': file:./vendor/harnix/harnix-pi.tgz
+  '@harnix/acp': file:./vendor/harnix/harnix-acp.tgz
+  '@harnix/tools-web': file:./vendor/harnix/harnix-tools-web.tgz
+
 importers:
 
   .:
@@ -14,12 +21,6 @@ importers:
       '@grpc/grpc-js':
         specifier: 1.14.4
         version: 1.14.4
-      '@mariozechner/pi-agent-core':
-        specifier: 0.73.1
-        version: 0.73.1(@modelcontextprotocol/sdk@1.30.0(zod@4.6.5))(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.9.1))(ws@8.21.3)(zod@4.6.5)
-      '@mariozechner/pi-ai':
-        specifier: 0.73.1
-        version: 0.73.1(@modelcontextprotocol/sdk@1.30.0(zod@4.6.5))(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.9.1))(ws@8.21.3)(zod@4.6.5)
       '@temporalio/activity':
         specifier: 1.22.0
         version: 1.22.0
@@ -253,9 +254,6 @@ importers:
       '@sage/chat-domain':
         specifier: workspace:*
         version: link:../../packages/chat-domain
-      '@sage/harness-pi':
-        specifier: workspace:*
-        version: link:../../packages/harness-pi
       '@sage/local-fakes':
         specifier: workspace:*
         version: link:../../packages/local-fakes
@@ -413,9 +411,9 @@ importers:
       '@sage/agent-runtime-conformance':
         specifier: workspace:*
         version: link:../../packages/agent-runtime-conformance
-      '@sage/harness-pi':
+      '@sage/harness-harnix':
         specifier: workspace:*
-        version: link:../../packages/harness-pi
+        version: link:../../packages/harness-harnix
 
   examples/node-host:
     dependencies:
@@ -425,9 +423,9 @@ importers:
       '@sage/agent-contracts':
         specifier: workspace:*
         version: link:../../packages/agent-contracts
-      '@sage/harness-pi':
+      '@sage/harness-harnix':
         specifier: workspace:*
-        version: link:../../packages/harness-pi
+        version: link:../../packages/harness-harnix
       '@sage/local-fakes':
         specifier: workspace:*
         version: link:../../packages/local-fakes
@@ -656,20 +654,17 @@ importers:
         specifier: workspace:*
         version: link:../platform-ports
 
-  packages/harness-pi:
+  packages/harness-harnix:
     dependencies:
-      '@mariozechner/pi-agent-core':
-        specifier: 0.73.1
-        version: 0.73.1(@modelcontextprotocol/sdk@1.30.0(zod@4.6.5))(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.9.1))(ws@8.21.3)(zod@4.6.5)
-      '@mariozechner/pi-ai':
-        specifier: 0.73.1
-        version: 0.73.1(@modelcontextprotocol/sdk@1.30.0(zod@4.6.5))(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.9.1))(ws@8.21.3)(zod@4.6.5)
       '@sage/agent-contracts':
         specifier: workspace:*
         version: link:../agent-contracts
       '@sage/agent-lib':
         specifier: workspace:*
         version: link:../agent-lib
+      harnix:
+        specifier: file:../../vendor/harnix/harnix.tgz
+        version: file:vendor/harnix/harnix.tgz(@modelcontextprotocol/sdk@1.30.0(zod@4.6.5))(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.9.1))(ws@8.21.3)(zod@4.6.5)
     devDependencies:
       '@sage/agent-runtime-conformance':
         specifier: workspace:*
@@ -695,9 +690,9 @@ importers:
       '@sage/agent-lib':
         specifier: workspace:*
         version: link:../agent-lib
-      '@sage/harness-pi':
+      '@sage/harness-harnix':
         specifier: workspace:*
-        version: link:../harness-pi
+        version: link:../harness-harnix
       '@sage/local-fakes':
         specifier: workspace:*
         version: link:../local-fakes
@@ -1339,6 +1334,26 @@ packages:
     engines: {node: '>=6'}
     hasBin: true
 
+  '@harnix/acp@file:vendor/harnix/harnix-acp.tgz':
+    resolution: {integrity: sha512-UhvQyYrjzcpP4dDJY/i1hFJEvTBWX4ERjoNCwOVRZLsG6u2KI6YqjklhQ8gReFoUdmT9PIxh/VbqpzP3ND18ug==, tarball: file:vendor/harnix/harnix-acp.tgz}
+    version: 0.1.0
+
+  '@harnix/core@file:vendor/harnix/harnix-core.tgz':
+    resolution: {integrity: sha512-hr5uuIYsH7Zv3mpAGoYvXhzchLaxL+0dDFiFWFXh3PjVN95D4mLTu1WHAuPibIim4VqzriWKU/PyMkfW2B5Rsw==, tarball: file:vendor/harnix/harnix-core.tgz}
+    version: 0.1.0
+
+  '@harnix/native@file:vendor/harnix/harnix-native.tgz':
+    resolution: {integrity: sha512-WiZTsu56XOcb4q9lxM62HFEVABiHn8yG0nVV5T74rKvOmMaciUZYCkF8jWRYW5H3AlSLKJafVSmJJ3bXsRlNlA==, tarball: file:vendor/harnix/harnix-native.tgz}
+    version: 0.1.0
+
+  '@harnix/pi@file:vendor/harnix/harnix-pi.tgz':
+    resolution: {integrity: sha512-Ip9EkS5JpJ1zyc1xuMAlD179AOMlN465VIhaFjpulkTmZBUQ5bIKAA9ZeIjL6BGLcUIUallUrT5culgUikcuEw==, tarball: file:vendor/harnix/harnix-pi.tgz}
+    version: 0.1.0
+
+  '@harnix/tools-web@file:vendor/harnix/harnix-tools-web.tgz':
+    resolution: {integrity: sha512-2zMufH75xLInf3k4MLN4Mew/vcAwFsn6gOOqMiDBSC4/rd7P8HaCRfpcBDu1QzmWumuA17a8q4/e9COnnkq6bg==, tarball: file:vendor/harnix/harnix-tools-web.tgz}
+    version: 0.1.0
+
   '@hono/node-server@1.19.17':
     resolution: {integrity: sha512-dSneS5qhiauZWGDCeK4o695Xd9nUNjviSZCMQrj10eetr8Uln1ucn6bbphOM6UynAMMtNIzZNSpL9vnASJwrPQ==}
     engines: {node: '>=18.14.1'}
@@ -1512,11 +1527,6 @@ packages:
     engines: {node: '>=10.0'}
     peerDependencies:
       tslib: '2'
-
-  '@mariozechner/pi-agent-core@0.73.1':
-    resolution: {integrity: sha512-Y/KVOhuKSgRQgYBlwmRtO2gPkUcoavOSqGF9bpQIINvNZvc19k6Z1H3bFDTce3Vp5ApMmTsfLH3+tNvOg75fAQ==}
-    engines: {node: '>=20.0.0'}
-    deprecated: please use @earendil-works/pi-agent-core instead going forward
 
   '@mariozechner/pi-ai@0.73.1':
     resolution: {integrity: sha512-Jh4lXawZYuC83HzSIYuVum9NBqJD49i4JOt3H96cGW/924cwJMOyUs1Mv/e4QPzTXnzrqMoGviNQnvGgSu1LSg==}
@@ -3449,6 +3459,10 @@ packages:
 
   graceful-fs@4.2.11:
     resolution: {integrity: sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==}
+
+  harnix@file:vendor/harnix/harnix.tgz:
+    resolution: {integrity: sha512-k9c0eJ91gbwWK4D0fgnYSy0zDeBUYzqKP3Bf8q+5fT/lk/n7vYtBvSpXHSG1RcfiMVhSa4oau8c/CblM9n5zYA==, tarball: file:vendor/harnix/harnix.tgz}
+    version: 0.1.0
 
   has-flag@4.0.0:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
@@ -5643,6 +5657,36 @@ snapshots:
       protobufjs: 7.6.5
       yargs: 17.7.3
 
+  '@harnix/acp@file:vendor/harnix/harnix-acp.tgz':
+    dependencies:
+      '@harnix/core': file:vendor/harnix/harnix-core.tgz
+
+  '@harnix/core@file:vendor/harnix/harnix-core.tgz': {}
+
+  '@harnix/native@file:vendor/harnix/harnix-native.tgz':
+    dependencies:
+      '@harnix/core': file:vendor/harnix/harnix-core.tgz
+
+  '@harnix/pi@file:vendor/harnix/harnix-pi.tgz(@modelcontextprotocol/sdk@1.30.0(zod@4.6.5))(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.9.1))(ws@8.21.3)(zod@4.6.5)':
+    dependencies:
+      '@harnix/core': file:vendor/harnix/harnix-core.tgz
+      '@mariozechner/pi-ai': 0.73.1(@modelcontextprotocol/sdk@1.30.0(zod@4.6.5))(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.9.1))(ws@8.21.3)(zod@4.6.5)
+    transitivePeerDependencies:
+      - '@modelcontextprotocol/sdk'
+      - '@opentelemetry/api'
+      - '@opentelemetry/exporter-trace-otlp-http'
+      - '@opentelemetry/resources'
+      - '@opentelemetry/sdk-trace-base'
+      - bufferutil
+      - supports-color
+      - utf-8-validate
+      - ws
+      - zod
+
+  '@harnix/tools-web@file:vendor/harnix/harnix-tools-web.tgz':
+    dependencies:
+      '@harnix/core': file:vendor/harnix/harnix-core.tgz
+
   '@hono/node-server@1.19.17(hono@4.13.7)':
     dependencies:
       hono: 4.13.7
@@ -5822,22 +5866,6 @@ snapshots:
       '@jsonjoy.com/codegen': 17.67.0(tslib@2.8.1)
       tslib: 2.8.1
 
-  '@mariozechner/pi-agent-core@0.73.1(@modelcontextprotocol/sdk@1.30.0(zod@4.6.5))(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.9.1))(ws@8.21.3)(zod@4.6.5)':
-    dependencies:
-      '@mariozechner/pi-ai': 0.73.1(@modelcontextprotocol/sdk@1.30.0(zod@4.6.5))(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.9.1))(ws@8.21.3)(zod@4.6.5)
-      typebox: 1.3.13
-    transitivePeerDependencies:
-      - '@modelcontextprotocol/sdk'
-      - '@opentelemetry/api'
-      - '@opentelemetry/exporter-trace-otlp-http'
-      - '@opentelemetry/resources'
-      - '@opentelemetry/sdk-trace-base'
-      - bufferutil
-      - supports-color
-      - utf-8-validate
-      - ws
-      - zod
-
   '@mariozechner/pi-ai@0.73.1(@modelcontextprotocol/sdk@1.30.0(zod@4.6.5))(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.9.1))(ws@8.21.3)(zod@4.6.5)':
     dependencies:
       '@anthropic-ai/sdk': 0.91.1(zod@4.6.5)
@@ -5867,8 +5895,8 @@ snapshots:
     dependencies:
       '@opentelemetry/semantic-conventions': 1.43.0
       ws: 8.21.3
-      zod: 4.6.5
-      zod-to-json-schema: 3.25.2(zod@4.6.5)
+      zod: 3.25.76
+      zod-to-json-schema: 3.25.2(zod@3.25.76)
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/resources': 2.10.0(@opentelemetry/api@1.9.1)
@@ -7726,6 +7754,25 @@ snapshots:
   gopd@1.2.0: {}
 
   graceful-fs@4.2.11: {}
+
+  harnix@file:vendor/harnix/harnix.tgz(@modelcontextprotocol/sdk@1.30.0(zod@4.6.5))(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.9.1))(ws@8.21.3)(zod@4.6.5):
+    dependencies:
+      '@harnix/acp': file:vendor/harnix/harnix-acp.tgz
+      '@harnix/core': file:vendor/harnix/harnix-core.tgz
+      '@harnix/native': file:vendor/harnix/harnix-native.tgz
+      '@harnix/pi': file:vendor/harnix/harnix-pi.tgz(@modelcontextprotocol/sdk@1.30.0(zod@4.6.5))(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.9.1))(ws@8.21.3)(zod@4.6.5)
+      '@harnix/tools-web': file:vendor/harnix/harnix-tools-web.tgz
+    transitivePeerDependencies:
+      - '@modelcontextprotocol/sdk'
+      - '@opentelemetry/api'
+      - '@opentelemetry/exporter-trace-otlp-http'
+      - '@opentelemetry/resources'
+      - '@opentelemetry/sdk-trace-base'
+      - bufferutil
+      - supports-color
+      - utf-8-validate
+      - ws
+      - zod
 
   has-flag@4.0.0: {}
 

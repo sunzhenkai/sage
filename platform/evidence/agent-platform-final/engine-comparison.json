@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "1",
+  "sourceRevision": "c558cfb28ac71ee294845cdffdbab6c92ba00b4d",
+  "sourceDigest": "sha256:b90b10c56b7c4a3656fdbbfe7b1c4f87db165ad67e7f896d378c06c7b8bf8c1c",
+  "toolDigest": "sha256:82e7730c27e03322c8d1587607680956008591c81dad4eae94468a11b50c6e9b",
+  "generatedAt": "2026-12-04T09:38:54.546Z",
+  "sourceState": {
+    "head": "c558cfb28ac71ee294845cdffdbab6c92ba00b4d",
+    "worktreeDigest": "sha256:91f825344c6fc50ce6ad089effc0da1917180d65561058903576b752810dd991",
+    "dirtyPathCount": 51
+  },
+  "startedAt": "2026-12-04T09:38:54.528Z",
+  "finishedAt": "2026-12-04T09:38:54.546Z",
+  "seed": "apgv-seed-v1",
+  "executionEvidenceRef": "platform/evidence/agent-platform-final/executed-results.json",
+  "executionEvidenceDigest": "sha256:dd2558545466ccd697a0b1a26fc5d09e9f45f0605e4c553c4b7d5021590f1d58",
+  "pairCount": 19,
+  "referenceBuild": "sha256:2a1b753ef3661bc0c19974be5d6a1f47329e60c2a3e4f8976cca5847f474c687",
+  "harnixBuild": "sha256:1b541e959dfc04349df16ee3eb7b2fa52c28e6804939af856106467e64431354",
+  "allowedNonExact": [
+    "text",
+    "reasoning",
+    "internal-turn"
+  ],
+  "forbiddenCanonical": [
+    "outcome",
+    "error",
+    "authority",
+    "receipt",
+    "artifact",
+    "checkpoint",
+    "budget"
+  ],
+  "canonicalDifferences": [],
+  "nonExactReasons": [
+    "engine-private-text-omitted"
+  ],
+  "cases": [
+    {
+      "caseId": "apgv/engine/v1/preflight-capability",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/canonical-events-and-outcome",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/bound-model-calls",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/bound-tool-calls",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/bound-artifact-bytes",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/bound-checkpoint-candidates",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/cancellation",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/stable-errors",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/candidate-only-checkpoint",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/codec-incompatibility",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/runtime-incompatibility",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/duration-bound",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/turn-bound",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/token-bound",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/context-bound",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/cost-bound",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/concurrency-bound",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/principal-tenant-grant",
+      "status": "PASS"
+    },
+    {
+      "caseId": "apgv/engine/v1/duplicate-invocation",
+      "status": "PASS"
+    }
+  ],
+  "status": "PASS",
+  "contentDigest": "sha256:59d0e741272986cc9fd825c1f2a4b17f9c76d97c4ef935697dedbffbf57baef1"
+}

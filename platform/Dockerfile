@@ -9,6 +9,7 @@ COPY apps ./apps
 COPY examples ./examples
 COPY spikes ./spikes
 COPY scripts ./scripts
+COPY vendor ./vendor
 RUN pnpm install --frozen-lockfile
 RUN pnpm exec tsc -b --pretty false
 

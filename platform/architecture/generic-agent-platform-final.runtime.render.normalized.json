@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1",
-  "sourceDslDigest": "sha256:6ec4daedc6517523a77591d7ea0f6479af86665273d6fc1b3bdf33b0ffd94009",
+  "sourceDslDigest": "sha256:98a9343b009d6d35ab84f5b50257129ef94b13ed07a2610bd7652e617f4b4dca",
   "status": "draft",
   "admission": "blocked",
   "nodes": [
@@ -40,7 +40,7 @@
       "owner": "Task Runtime"
     },
     {
-      "id": "engine.pi",
+      "id": "engine.harnix",
       "kind": "adapter",
       "owner": "Agent Core"
     },
@@ -215,6 +215,24 @@
       "kind": "derive"
     },
     {
+      "id": "edge.harnix-capability",
+      "from": "engine.harnix",
+      "to": "broker.capability",
+      "kind": "callback"
+    },
+    {
+      "id": "edge.harnix-context",
+      "from": "engine.harnix",
+      "to": "broker.context",
+      "kind": "callback"
+    },
+    {
+      "id": "edge.harnix-model",
+      "from": "engine.harnix",
+      "to": "broker.model",
+      "kind": "callback"
+    },
+    {
       "id": "edge.history-projection",
       "from": "store.history",
       "to": "projection.product",
@@ -251,9 +269,9 @@
       "kind": "claim-commit"
     },
     {
-      "id": "edge.kernel-pi",
+      "id": "edge.kernel-harnix",
       "from": "runtime.kernel",
-      "to": "engine.pi",
+      "to": "engine.harnix",
       "kind": "adapter"
     },
     {
@@ -273,24 +291,6 @@
       "from": "broker.model",
       "to": "provider.external",
       "kind": "egress"
-    },
-    {
-      "id": "edge.pi-capability",
-      "from": "engine.pi",
-      "to": "broker.capability",
-      "kind": "callback"
-    },
-    {
-      "id": "edge.pi-context",
-      "from": "engine.pi",
-      "to": "broker.context",
-      "kind": "callback"
-    },
-    {
-      "id": "edge.pi-model",
-      "from": "engine.pi",
-      "to": "broker.model",
-      "kind": "callback"
     },
     {
       "id": "edge.policy-approval",
@@ -359,7 +359,7 @@
         "host.interactive",
         "host.durable",
         "runtime.kernel",
-        "engine.pi",
+        "engine.harnix",
         "broker.model",
         "broker.capability",
         "broker.context",
@@ -416,5 +416,5 @@
       "action": "offline-worker-replay"
     }
   ],
-  "contentDigest": "sha256:e4edb8f01f473c1827a023f5dbb433d03b578821c560879a11878f905a705d8c"
+  "contentDigest": "sha256:d025efee8a73e564c2829f4d1770457dce934b0b8b9f18b683ca976548260e04"
 }

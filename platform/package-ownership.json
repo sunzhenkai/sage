@@ -142,10 +142,10 @@
         "agent-platform-conformance",
         "agent-package-release",
         "agent-runtime-conformance",
-        "harness-pi"
+        "harness-harnix"
       ]
     },
-    "harness-pi": {
+    "harness-harnix": {
       "owner": "Agent Core",
       "mayDependOn": [
         "agent-contracts",
@@ -167,7 +167,7 @@
         "agent-client",
         "agent-contracts",
         "agent-lib",
-        "harness-pi",
+        "harness-harnix",
         "local-fakes",
         "platform-ports"
       ]
@@ -183,7 +183,7 @@
       "mayDependOn": [
         "agent-contracts",
         "agent-client",
-        "harness-pi",
+        "harness-harnix",
         "local-fakes"
       ]
     },
@@ -337,6 +337,8 @@
       "forbiddenExternalPrefixes": [
         "@temporalio/",
         "@mariozechner/pi-",
+        "harnix",
+        "@harnix/",
         "@modelcontextprotocol/",
         "@aws-sdk/",
         "openai",
@@ -380,6 +382,8 @@
       "forbiddenExternalPrefixes": [
         "@temporalio/",
         "@mariozechner/pi-",
+        "harnix",
+        "@harnix/",
         "@modelcontextprotocol/",
         "@aws-sdk/",
         "openai",
@@ -423,6 +427,8 @@
       "forbiddenExternalPrefixes": [
         "@temporalio/",
         "@mariozechner/pi-",
+        "harnix",
+        "@harnix/",
         "@modelcontextprotocol/",
         "@aws-sdk/",
         "openai",
@@ -477,6 +483,8 @@
       ],
       "forbiddenExternalPrefixes": [
         "@mariozechner/pi-",
+        "harnix",
+        "@harnix/",
         "@temporalio/",
         "@modelcontextprotocol/",
         "@aws-sdk/",
@@ -524,6 +532,8 @@
     "agent-runtime-conformance": {
       "forbiddenExternalPrefixes": [
         "@mariozechner/pi-",
+        "harnix",
+        "@harnix/",
         "@temporalio/",
         "@modelcontextprotocol/",
         "@aws-sdk/",
@@ -584,6 +594,8 @@
       "forbiddenExternalPrefixes": [
         "@temporalio/",
         "@mariozechner/pi-",
+        "harnix",
+        "@harnix/",
         "@modelcontextprotocol/",
         "@aws-sdk/",
         "openai",
@@ -651,18 +663,22 @@
     "chat-domain": {
       "forbiddenPackages": [
         "agent-lib",
-        "harness-pi"
+        "harness-harnix"
       ],
       "forbiddenExternalPrefixes": [
-        "@mariozechner/pi-"
+        "@mariozechner/pi-",
+        "harnix",
+        "@harnix/"
       ]
     },
     "agent-api": {
       "forbiddenPackages": [
-        "harness-pi"
+        "harness-harnix"
       ],
       "forbiddenExternalPrefixes": [
-        "@mariozechner/pi-"
+        "@mariozechner/pi-",
+        "harnix",
+        "@harnix/"
       ]
     },
     "temporal-workflows": {

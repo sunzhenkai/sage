@@ -16,7 +16,7 @@
     { "path": "packages/agent-runtime-conformance" },
     { "path": "packages/agent-platform-conformance" },
     { "path": "packages/agent-lib" },
-    { "path": "packages/harness-pi" },
+    { "path": "packages/harness-harnix" },
     { "path": "packages/local-runtime" },
     { "path": "packages/agent-client" },
     { "path": "packages/app-contracts" },
