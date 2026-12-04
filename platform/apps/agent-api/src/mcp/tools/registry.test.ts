@@ -83,4 +83,15 @@ describe('MCP tool registry 覆盖断言', () => {
       body: { host: '203.0.113.1', username: 'ro' },
     });
   });
+
+  it('包含 harness_descriptors 与 harness_check 工具并映射正确路径', () => {
+    const descriptors = allTools.find((t) => t.name === 'harness_descriptors');
+    expect(descriptors?.build({})).toEqual({ method: 'GET', path: '/v1/harness/descriptors' });
+    const check = allTools.find((t) => t.name === 'harness_check');
+    expect(check?.build({ kind: 'native', providerConnectionId: 'conn-1' })).toEqual({
+      method: 'POST',
+      path: '/v1/harness/check',
+      body: { kind: 'native', providerConnectionId: 'conn-1' },
+    });
+  });
 });

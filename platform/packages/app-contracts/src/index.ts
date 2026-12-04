@@ -29,11 +29,20 @@ export const MessageSchema = Type.Object({
 }, { $id: 'Message.v1', additionalProperties: false });
 export type Message = Static<typeof MessageSchema>;
 
+export const HarnessKindSchema = Type.Union([
+  Type.Literal('native'),
+  Type.Literal('pi'),
+  Type.Literal('acp')
+], { $id: 'HarnessKind.v1' });
+export type ChatHarnessKind = Static<typeof HarnessKindSchema>;
+
 export const SessionSchema = Type.Object({
   schemaVersion: Type.Literal('1'),
   sessionId: Id,
   status: Type.Union([Type.Literal('open'), Type.Literal('closed')]),
   title: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+  harnessKind: Type.Optional(HarnessKindSchema),
+  acpAgentId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
   archivedAt: Type.Optional(Timestamp),
   createdAt: Timestamp,
   updatedAt: Timestamp
@@ -58,7 +67,9 @@ export const ChatErrorCodeSchema = Type.Union([
   Type.Literal('CHAT_API_RESTARTED'),
   Type.Literal('CHAT_AGENT_FAILED'),
   Type.Literal('CHAT_STORE_UNAVAILABLE'),
-  Type.Literal('CHAT_PROVIDER_DEPENDENCY_MISSING')
+  Type.Literal('CHAT_PROVIDER_DEPENDENCY_MISSING'),
+  Type.Literal('CHAT_ACP_CAPACITY_EXCEEDED'),
+  Type.Literal('CHAT_HARNESS_UNAVAILABLE')
 ], { $id: 'ChatErrorCode.v1' });
 export type ChatErrorCode = Static<typeof ChatErrorCodeSchema>;
 
@@ -122,8 +133,18 @@ export const TimelineEventSchema = Type.Object({
 }, { $id: 'TimelineEvent.v1', additionalProperties: false });
 export type TimelineEvent = Static<typeof TimelineEventSchema>;
 
-export const CreateSessionRequestSchema = Type.Object({ title: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })) }, { additionalProperties: false });
+export const CreateSessionRequestSchema = Type.Object({
+  title: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+  harnessKind: Type.Optional(HarnessKindSchema),
+  acpAgentId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 }))
+}, { additionalProperties: false });
 export type CreateSessionRequest = Static<typeof CreateSessionRequestSchema>;
+
+export const UpdateSessionHarnessRequestSchema = Type.Object({
+  harnessKind: HarnessKindSchema,
+  acpAgentId: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Null()]))
+}, { additionalProperties: false });
+export type UpdateSessionHarnessRequest = Static<typeof UpdateSessionHarnessRequestSchema>;
 
 /**
  * Ephemeral, user-selected model route for one Chat Run. It exists only inside the
@@ -157,12 +178,16 @@ export type ChatProviderSelection = Static<typeof ChatProviderSelectionSchema>;
  */
 export const SubmitMessageRequestSchema = Type.Object({
   parts: Type.Array(MessagePartSchema, { minItems: 1, maxItems: 32 }),
-  provider: Type.Optional(ChatProviderSelectionSchema)
+  provider: Type.Optional(ChatProviderSelectionSchema),
+  harnessKind: Type.Optional(HarnessKindSchema),
+  acpAgentId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 }))
 }, { additionalProperties: false });
 export type SubmitMessageRequest = Static<typeof SubmitMessageRequestSchema>;
 
 export const RetryRunRequestSchema = Type.Object({
-  provider: ChatProviderSelectionSchema
+  provider: Type.Optional(ChatProviderSelectionSchema),
+  harnessKind: Type.Optional(HarnessKindSchema),
+  acpAgentId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 }))
 }, { additionalProperties: false });
 export type RetryRunRequest = Static<typeof RetryRunRequestSchema>;
 

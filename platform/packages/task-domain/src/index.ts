@@ -362,10 +362,11 @@ export interface TaskRunOutputStore {
   getRunOutput(tenantId: string, taskId: string): Promise<TaskRunOutputRecord | undefined>;
 }
 
-/** 运行 agent 设置记录：per-tenant 单例、非密钥；providerConnectionId 必填且指向受信 provider 注册表条目。无行 = unset。 */
+/** 运行 agent 设置记录：per-tenant 单例、非密钥；providerConnectionId 与 harnixSettings 至少其一存在。无行 = unset。 */
 export interface RunAgentSettingsRecord {
   readonly tenantId: string;
-  readonly providerConnectionId: string;
+  readonly providerConnectionId?: string;
+  readonly harnixSettings?: unknown;
   readonly updatedAt: string;
   readonly updatedBy: string;
 }

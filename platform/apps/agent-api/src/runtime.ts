@@ -8,7 +8,7 @@ import { ChatStore } from '@sage/chat-domain';
 import { InMemoryCredentialProvider } from '@sage/local-fakes';
 import type { AgentReleaseStore, InMemoryAgentReleaseStore } from '@sage/agent-release-registry';
 import { PostgresBackedAgentReleaseStore } from './postgres-release-store.js';
-import { createLocalKernelComposition } from '@sage/local-runtime';
+import { HarnixAcpPool, createLocalKernelComposition } from '@sage/local-runtime';
 import { LegacyAgentRunSpecV1Adapter, parseAgentExecutionFeatureConfig, runShadowEngine, selectAgentExecutionMode, type AgentExecutionMode, type AgentLifecycleOwner, type LegacyAdapterResult } from '@sage/agent-client';
 import { PostgresTaskStore } from '@sage/task-store-postgres';
 import { createLocalSecretBackendFromEnv } from '@sage/secret-vault';
@@ -207,9 +207,12 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
   };
     const authenticate = (authenticationId?: string): AuthenticatedPrincipal | undefined =>
       authenticationId === undefined || authenticationId === config.principal.authenticationId ? config.principal : undefined;
+    const acpPool = new HarnixAcpPool();
     app = await createChatApi({
       store: chat, tenantId: config.tenantId,
       providerConnections: tasks,
+      settingsStore: tasks,
+      acpPool,
       secretBackend,
       ...(canonicalCompatibility === undefined ? {} : { canonicalCompatibility }),
       promotion: {
@@ -387,7 +390,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
     } catch (cause) {
       process.stdout.write(`WARN: deployment-env provider bootstrap skipped (${cause instanceof Error ? cause.message : 'unknown cause'})\n`);
     }
-    registerRunAgentSettingsRoutes(app, { tenantId: config.tenantId, settingsStore: tasks, providerConnections: tasks, authenticator });
+    registerRunAgentSettingsRoutes(app, { tenantId: config.tenantId, settingsStore: tasks, providerConnections: tasks, secretBackend, acpPool, authenticator });
     registerProviderConnectionRoutes(app, { tenantId: config.tenantId, store: tasks, secretBackend, authenticator });
     registerSshTargetsRoutes(app, { tenantId: config.tenantId, store: tasks, secretBackend, authenticator });
     registerNetProbeRulesRoutes(app, { tenantId: config.tenantId, store: tasks, authenticator });

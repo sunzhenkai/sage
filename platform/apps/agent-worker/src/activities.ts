@@ -22,7 +22,12 @@ import {
 } from '@sage/platform-ports';
 import type { EngineAdapter, KernelEngineResult, KernelInvocationResult, KernelBounds } from '@sage/agent-lib';
 import type { BoundedKernelClient, LocalAgentClient } from '@sage/agent-client';
-import type { LiveProviderProgressObserver, LiveProviderRoute } from '@sage/local-runtime';
+import {
+  normalizeHarnixSettings,
+  type HarnixSettings,
+  type LiveProviderProgressObserver,
+  type LiveProviderRoute,
+} from '@sage/local-runtime';
 import {
   type AgentSliceResult, type ExecuteAgentSliceInput, type TaskArtifactRef,
   type TaskCommitStore, type TaskInputRef, type TaskProjection, type TaskProjectionStore, type ProviderConnectionStore, type RunAgentSettingsStore, type TaskRunOutputStore,
@@ -61,7 +66,8 @@ export interface AgentTaskActivityOptions {
     maxOutputTokens?: number,
     capabilityRefs?: readonly string[],
     onProgress?: LiveProviderProgressObserver,
-    validateFinalOutput?: (text: string) => string | undefined
+    validateFinalOutput?: (text: string) => string | undefined,
+    harnixOptions?: { readonly kind?: 'native' | 'pi'; readonly settings?: HarnixSettings }
   ) => LocalAgentClient;
   /** 判定声明的 capabilityRefs 是否需要在 AgentRunSpec 中开启 tools 能力。 */
   readonly hasRuntimeTools?: (capabilityRefs: readonly string[]) => boolean;
@@ -111,7 +117,8 @@ export async function resolveConnectionLiveClient(
     maxOutputTokens?: number,
     capabilityRefs?: readonly string[],
     onProgress?: LiveProviderProgressObserver,
-    validateFinalOutput?: (text: string) => string | undefined
+    validateFinalOutput?: (text: string) => string | undefined,
+    harnixOptions?: { readonly kind?: 'native' | 'pi'; readonly settings?: HarnixSettings }
   ) => LocalAgentClient) | undefined,
   tenantId: string,
   connectionId: string | undefined,
@@ -121,7 +128,8 @@ export async function resolveConnectionLiveClient(
   modelId?: string,
   capabilityRefs?: readonly string[],
   onProgress?: LiveProviderProgressObserver,
-  validateFinalOutput?: (text: string) => string | undefined
+  validateFinalOutput?: (text: string) => string | undefined,
+  harnixOptions?: { readonly kind?: 'native' | 'pi'; readonly settings?: HarnixSettings }
 ): Promise<LocalAgentClient> {
   const failure = (): string =>
     connectionId === undefined
@@ -149,7 +157,7 @@ export async function resolveConnectionLiveClient(
     baseUrl: connection.baseUrl,
     modelId: modelId ?? connection.modelId,
     apiKey
-  }, mode, maxOutputTokens, capabilityRefs, onProgress, validateFinalOutput);
+  }, mode, maxOutputTokens, capabilityRefs, onProgress, validateFinalOutput, harnixOptions);
 }
 
 export function createAgentTaskActivities(options: AgentTaskActivityOptions): AgentTaskActivities {
@@ -317,6 +325,16 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
                 : (cause instanceof Error ? cause.message : 'Output contract violation');
             }
           };
+        let effectiveHarnixSettings: HarnixSettings | undefined;
+        if (settings?.harnixSettings !== undefined && settings.harnixSettings !== null) {
+          try {
+            effectiveHarnixSettings = normalizeHarnixSettings(settings.harnixSettings);
+          } catch {
+            // Ignore malformed persisted harnixSettings and fall back to defaults.
+          }
+        }
+        const effectivePackageHarnessKind: 'native' | 'pi' =
+          effectiveHarnixSettings?.defaultKind === 'pi' ? 'pi' : 'native';
         const sliceClient = await resolveConnectionLiveClient(
           options.providerConnections, options.secretBackend, options.liveClientFactory,
           input.tenantId, resolvedConnection!.connectionId, isPackageInput ? 'package' : 'chat',
@@ -326,7 +344,11 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
           liveRunLog === undefined ? undefined : (progressEvent) => liveRunLog!.recordProgress(progressEvent).catch((cause) => {
             process.stderr.write(`live slice run-log progress failed for ${input.taskId}: ${cause instanceof Error ? cause.message : 'unknown'}\n`);
           }),
-          validateFinalOutput
+          validateFinalOutput,
+          {
+            kind: effectivePackageHarnessKind,
+            ...(effectiveHarnixSettings === undefined ? {} : { settings: effectiveHarnixSettings }),
+          }
         );
         if (signal.aborted) throw new CancelledFailure('TASK_SLICE_CANCELLED');
         const baseResolvedInput = injectOutputDirectory(

@@ -200,15 +200,46 @@ export const effectTools: readonly ToolDef[] = [
 export const runAgentSettingsTools: readonly ToolDef[] = [
   {
     name: 'run_agent_settings_get',
-    description: 'Get run agent settings.',
+    description: 'Get run agent settings (including HarnixSettings and redacted ACP status).',
     schema: {},
     build: () => ({ method: 'GET', path: '/v1/run-agent/settings' }),
   },
   {
     name: 'run_agent_settings_update',
-    description: 'Update run agent settings.',
+    description: 'Update run agent settings (providerConnectionId and/or harnixSettings).',
     schema: { body: z.unknown().describe('UpdateRunAgentSettingsRequest payload') },
     build: (a) => ({ method: 'PUT', path: '/v1/run-agent/settings', body: a.body }),
+  },
+];
+
+export const harnessTools: readonly ToolDef[] = [
+  {
+    name: 'harness_descriptors',
+    description: 'List built-in Harnix harness descriptors (native, pi, acp).',
+    schema: {},
+    build: () => ({ method: 'GET', path: '/v1/harness/descriptors' }),
+  },
+  {
+    name: 'harness_check',
+    description: 'Probe harness configuration and connectivity for native, pi, or acp.',
+    schema: {
+      kind: z.enum(['native', 'pi', 'acp']).describe('Harness kind to check'),
+      harnixSettings: z.unknown().optional(),
+      providerConnectionId: z.string().optional(),
+      modelId: z.string().optional(),
+      acpAgentId: z.string().optional(),
+    },
+    build: (a) => ({
+      method: 'POST',
+      path: '/v1/harness/check',
+      body: {
+        kind: a.kind,
+        ...(a.harnixSettings === undefined ? {} : { harnixSettings: a.harnixSettings }),
+        ...(a.providerConnectionId === undefined ? {} : { providerConnectionId: a.providerConnectionId }),
+        ...(a.modelId === undefined ? {} : { modelId: a.modelId }),
+        ...(a.acpAgentId === undefined ? {} : { acpAgentId: a.acpAgentId }),
+      },
+    }),
   },
 ];
 

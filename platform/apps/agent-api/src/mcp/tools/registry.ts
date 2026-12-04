@@ -8,6 +8,7 @@ import {
   scheduleTools,
   effectTools,
   runAgentSettingsTools,
+  harnessTools,
 } from './provider.js';
 import { netProbeRuleTools, sshTargetTools } from './capabilities.js';
 
@@ -27,6 +28,7 @@ export const allTools: readonly ToolDef[] = [
   ...scheduleTools,
   ...effectTools,
   ...runAgentSettingsTools,
+  ...harnessTools,
   ...netProbeRuleTools,
   ...sshTargetTools,
 ];
@@ -42,6 +44,7 @@ export const REQUIRED_GROUPS = [
   'schedule',
   'effect',
   'run_agent_settings',
+  'harness',
   'net_probe_rule',
   'ssh_target',
 ] as const;

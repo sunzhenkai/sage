@@ -1,6 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';
-import type { ProviderConnectionRecord, ProviderConnectionStore, RunAgentSettingsRecord, RunAgentSettingsStore } from '@sage/task-domain';
+import type { ProviderConnectionRecord, ProviderConnectionStore, ProviderCredentialSealed, RunAgentSettingsRecord, RunAgentSettingsStore } from '@sage/task-domain';
+import { LocalAesGcmSecretBackend } from '@sage/secret-vault';
 import { registerRunAgentSettingsRoutes } from './run-agent-settings-api.js';
 
 class FakeSettingsStore implements RunAgentSettingsStore {
@@ -25,7 +27,10 @@ class FakeConnectionStore implements ProviderConnectionStore {
   }
   async createProviderConnection(): Promise<ProviderConnectionRecord> { throw new Error('unused'); }
   async updateProviderConnection(): Promise<ProviderConnectionRecord | undefined> { throw new Error('unused'); }
-  async getProviderCredential(): Promise<undefined> { return undefined; }
+  readonly credentials = new Map<string, ProviderCredentialSealed>();
+  async getProviderCredential(tenantId: string, id: string): Promise<ProviderCredentialSealed | undefined> {
+    return this.credentials.get(`${tenantId}/${id}`);
+  }
   async deleteProviderConnection(): Promise<boolean> { throw new Error('unused'); }
 }
 
@@ -146,6 +151,117 @@ describe('Run agent settings API', () => {
       expect(rejected.json().error.code).toBe('RUN_AGENT_SETTINGS_INVALID_PROVIDER');
     }
     expect(await store.getRunAgentSettings('tenant-local')).toMatchObject({ providerConnectionId: 'conn-1' });
+    await app.close();
+  });
+
+  it('persists harnixSettings, keeps providerConnectionId on acp switch, and rejects security redlines with 400', async () => {
+    const connections = new FakeConnectionStore();
+    connections.entries.set('tenant-local/conn-1', connectionRecord());
+    const { app } = await api({ connections });
+
+    const setNative = await app.inject({
+      method: 'PUT',
+      url: '/v1/run-agent/settings',
+      payload: {
+        harnixSettings: {
+          version: 1,
+          defaultKind: 'native',
+          native: { providerInstanceId: 'conn-1', model: 'MiniMax-M3', maxTurns: 10 },
+          pi: { providerInstanceId: 'conn-1', model: 'MiniMax-M2.1', reasoning: true },
+        },
+      },
+    });
+    expect(setNative.statusCode).toBe(200);
+    expect(setNative.json().providerConnectionId).toBe('conn-1');
+    expect(setNative.json().harnixSettings.defaultKind).toBe('native');
+    expect(setNative.json().harnixSettings.native.maxTurns).toBe(10);
+
+    // 切到 acp 时保留既有 providerConnectionId，不清空后台 Package Run 默认连接。
+    const setAcp = await app.inject({
+      method: 'PUT',
+      url: '/v1/run-agent/settings',
+      payload: {
+        harnixSettings: {
+          version: 1,
+          defaultKind: 'acp',
+          native: { providerInstanceId: 'conn-1', model: 'MiniMax-M3', maxTurns: 10 },
+          pi: { providerInstanceId: 'conn-1', model: 'MiniMax-M2.1', reasoning: true },
+          acp: {
+            defaultAgentId: 'claude',
+            maxConcurrentSessions: 2,
+            defaults: { readonlyOnly: true, onUnavailable: 'error' },
+            agents: {
+              claude: {
+                id: 'claude',
+                name: 'Claude',
+                enabled: true,
+                command: 'claude',
+                args: ['--acp'],
+                envPassthrough: ['ANTHROPIC_API_KEY'],
+                cwdPolicy: 'workspace',
+                initTimeoutMs: 5000,
+                promptTimeoutMs: 30000,
+                idleTimeoutMs: 60000,
+                permission: { mode: 'auto', allowRead: true, allowSearch: true, allowFetch: false, allowWrite: false, allowExecute: false },
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(setAcp.statusCode).toBe(200);
+    expect(setAcp.json().providerConnectionId).toBe('conn-1');
+    expect(setAcp.json().harnixSettings.defaultKind).toBe('acp');
+    expect(setAcp.json().acpAgentsStatus[0].envPassthrough[0].name).toBe('ANTHROPIC_API_KEY');
+
+    // 安全红线：明文 env / shell 元字符 / args 凭据 / readonlyOnly=true 开写权限均返回 400。
+    const badPayloads = [
+      { defaultKind: 'acp', acp: { agents: { x: { id: 'x', name: 'x', enabled: true, command: 'npx', args: [], env: { API_KEY: 'sk-123' } } } } },
+      { defaultKind: 'acp', acp: { agents: { x: { id: 'x', name: 'x', enabled: true, command: 'npx; rm -rf /', args: [] } } } },
+      { defaultKind: 'acp', acp: { agents: { x: { id: 'x', name: 'x', enabled: true, command: 'npx', args: ['--token', 'abc'] } } } },
+      { defaultKind: 'acp', acp: { defaults: { readonlyOnly: true, onUnavailable: 'error' }, agents: { x: { id: 'x', name: 'x', enabled: true, command: 'npx', args: [], permission: { mode: 'auto', allowRead: true, allowSearch: true, allowFetch: false, allowWrite: true, allowExecute: false } } } } },
+    ];
+    for (const harnixSettings of badPayloads) {
+      const bad = await app.inject({ method: 'PUT', url: '/v1/run-agent/settings', payload: { harnixSettings } });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().error.code).toBe('RUN_AGENT_SETTINGS_INVALID_HARNIX');
+    }
+    await app.close();
+  });
+
+  it('exposes GET /v1/harness/descriptors and POST /v1/harness/check for native/pi/acp', async () => {
+    const secretBackend = new LocalAesGcmSecretBackend([randomBytes(32)]);
+    const connections = new FakeConnectionStore();
+    connections.entries.set('tenant-local/conn-1', connectionRecord());
+    connections.credentials.set('tenant-local/conn-1', { ...secretBackend.seal('sk-test-123'), updatedAt: '2026-08-25T00:00:00.000Z' });
+    const store = new FakeSettingsStore();
+    const app = Fastify({ logger: false, ajv: { customOptions: { removeAdditional: false } } });
+    registerRunAgentSettingsRoutes(app, {
+      tenantId: 'tenant-local',
+      settingsStore: store,
+      providerConnections: connections,
+      secretBackend,
+      probeProvider: async () => ({ status: 'connected', checkedAt: '2026-08-25T00:00:00.000Z', message: 'Connected' }),
+      authenticator: { authenticateRequest: () => ({ principalId: 'op', tenantId: 'tenant-local' }) },
+    });
+
+    const descriptorsRes = await app.inject({ method: 'GET', url: '/v1/harness/descriptors' });
+    expect(descriptorsRes.statusCode).toBe(200);
+    expect(descriptorsRes.json().descriptors.map((d: { id: string }) => d.id)).toEqual(['native', 'pi', 'acp']);
+
+    for (const kind of ['native', 'pi'] as const) {
+      const checkRes = await app.inject({
+        method: 'POST',
+        url: '/v1/harness/check',
+        payload: { kind, providerConnectionId: 'conn-1' },
+      });
+      expect(checkRes.statusCode).toBe(200);
+      expect(checkRes.json()).toMatchObject({ kind, ok: true, status: 'ok' });
+    }
+
+    const acpEmpty = await app.inject({ method: 'POST', url: '/v1/harness/check', payload: { kind: 'acp' } });
+    expect(acpEmpty.statusCode).toBe(200);
+    expect(acpEmpty.json()).toMatchObject({ kind: 'acp', ok: false, status: 'disabled' });
     await app.close();
   });
 });

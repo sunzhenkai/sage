@@ -5,6 +5,7 @@ import {
   isMessagePart,
   type ArtifactReference,
   type ChatError,
+  type ChatHarnessKind,
   type ChatPromotionHandoff,
   type ChatPromotionHandoffAuditRecord,
   type ChatPromotionHandoffOutboxRecord,
@@ -51,7 +52,16 @@ const iso = (value: Date | string): string => value instanceof Date ? value.toIS
 const json = (value: unknown): string => JSON.stringify(value);
 const stableError = (code: ChatError['code'], message: string, retryable: boolean): ChatError => ({ code, message, retryable });
 
-interface SessionRow extends QueryResultRow { session_id: string; status: 'open' | 'closed'; title: string | null; archived_at: Date | string | null; created_at: Date | string; updated_at: Date | string }
+interface SessionRow extends QueryResultRow {
+  session_id: string;
+  status: 'open' | 'closed';
+  title: string | null;
+  harness_kind?: ChatHarnessKind | null;
+  acp_agent_id?: string | null;
+  archived_at: Date | string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
 interface MessageRow extends QueryResultRow { message_id: string; session_id: string; turn: number; role: 'user' | 'assistant'; created_at: Date | string }
 
 interface SessionHistoryRow extends SessionRow {
@@ -66,7 +76,17 @@ interface RunRow extends QueryResultRow { run_id: string; session_id: string; us
 interface SummaryRow extends QueryResultRow { summary_id: string; session_id: string; through_turn: number; content: string; created_at: Date | string }
 interface TimelineRow extends QueryResultRow { session_id: string; run_id: string; sequence: string | number; payload: TimelinePayload; occurred_at: Date | string }
 
-const toSession = (row: SessionRow): Session => ({ schemaVersion: '1', sessionId: row.session_id, status: row.status, ...(row.title === null ? {} : { title: row.title }), ...(row.archived_at === null ? {} : { archivedAt: iso(row.archived_at) }), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at) });
+const toSession = (row: SessionRow): Session => ({
+  schemaVersion: '1',
+  sessionId: row.session_id,
+  status: row.status,
+  ...(row.title === null ? {} : { title: row.title }),
+  ...(row.harness_kind === undefined || row.harness_kind === null ? {} : { harnessKind: row.harness_kind }),
+  ...(row.acp_agent_id === undefined || row.acp_agent_id === null ? {} : { acpAgentId: row.acp_agent_id }),
+  ...(row.archived_at === null ? {} : { archivedAt: iso(row.archived_at) }),
+  createdAt: iso(row.created_at),
+  updatedAt: iso(row.updated_at)
+});
 const toRun = (row: RunRow): ChatRun => ({
   schemaVersion: '1', runId: row.run_id, sessionId: row.session_id, userMessageId: row.user_message_id,
   attempt: row.attempt, status: row.status, ...(row.retry_of_run_id === null ? {} : { retryOfRunId: row.retry_of_run_id }),
@@ -173,11 +193,32 @@ export class ChatStore {
 
   async close(): Promise<void> { await this.#pool.end(); }
 
-  async createSession(tenantId: string, sessionId: string, title?: string, now = new Date().toISOString()): Promise<Session> {
+  async createSession(
+    tenantId: string,
+    sessionId: string,
+    title?: string,
+    now = new Date().toISOString(),
+    options?: { readonly harnessKind?: ChatHarnessKind; readonly acpAgentId?: string }
+  ): Promise<Session> {
     const row = (await this.#query<SessionRow>('createSession', `INSERT INTO chat_sessions
-      (tenant_id, session_id, status, title, retention_days, created_at, updated_at) VALUES ($1,$2,'open',$3,$4,$5,$5) RETURNING *`,
-    [tenantId, sessionId, title ?? null, CHAT_RETENTION_DAYS, now])).rows[0];
+      (tenant_id, session_id, status, title, harness_kind, acp_agent_id, retention_days, created_at, updated_at) VALUES ($1,$2,'open',$3,$4,$5,$6,$7,$7) RETURNING *`,
+    [tenantId, sessionId, title ?? null, options?.harnessKind ?? null, options?.acpAgentId ?? null, CHAT_RETENTION_DAYS, now])).rows[0];
     if (!row) throw new ChatStoreError('CHAT_STORE_UNAVAILABLE', 'Session insert returned no row', true);
+    return toSession(row);
+  }
+
+  async updateSessionHarness(
+    tenantId: string,
+    sessionId: string,
+    input: { readonly harnessKind: ChatHarnessKind; readonly acpAgentId?: string | null },
+    now = new Date().toISOString()
+  ): Promise<Session> {
+    const nextAcpAgentId = input.harnessKind === 'acp' ? (input.acpAgentId ?? null) : null;
+    const row = (await this.#query<SessionRow>('updateSessionHarness', `UPDATE chat_sessions
+      SET harness_kind=$3, acp_agent_id=$4, updated_at=$5
+      WHERE tenant_id=$1 AND session_id=$2 RETURNING *`,
+      [tenantId, sessionId, input.harnessKind, nextAcpAgentId, now])).rows[0];
+    if (!row) throw new ChatStoreError('CHAT_SESSION_NOT_FOUND', 'Chat session does not exist');
     return toSession(row);
   }
 

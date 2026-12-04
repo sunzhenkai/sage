@@ -2,22 +2,35 @@ import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { isAgentToolArtifact, type AgentEvent, type AgentRunOutcome, type AgentRunSpec } from '@sage/agent-contracts';
 import type { LocalAgentClient } from '@sage/agent-client';
-import { createLiveProviderAgentClient, type LiveProviderRoute, type LiveProviderTurnMessage } from '@sage/local-runtime';
+import {
+  HarnixAcpCapacityError,
+  HarnixAcpPool,
+  HarnixError,
+  createLiveProviderAgentClient,
+  defaultHarnixSettings,
+  normalizeHarnixSettings,
+  type HarnixSettings,
+  type HarnessKind,
+  type LiveProviderRoute,
+  type LiveProviderTurnMessage,
+} from '@sage/local-runtime';
 import {
   CreateSessionRequestSchema,
   ListSessionsQuerySchema,
   SubmitMessageRequestSchema,
+  UpdateSessionHarnessRequestSchema,
   type ChatError,
   type ChatProviderRoute,
   type CreateSessionRequest,
   type ListSessionsQuery,
   type MessagePart,
   type RetryRunRequest,
-  type SubmitMessageRequest
+  type SubmitMessageRequest,
+  type UpdateSessionHarnessRequest,
 } from '@sage/app-contracts';
 import { AgentObservability } from '@sage/observability';
 import { ChatStoreError, outputAsReferenceOnly, type ChatStore } from '@sage/chat-domain';
-import { resolveConnectionModel, type ProviderConnectionStore } from '@sage/task-domain';
+import { resolveConnectionModel, type ProviderConnectionStore, type RunAgentSettingsStore } from '@sage/task-domain';
 import type { SecretBackend } from '@sage/secret-vault';
 import { registerChatPromotionRoute, type RegisterPromotionOptions } from './promotion.js';
 import { runChatAgentPath, type ChatCanonicalCompatibilityOptions } from './chat-compatibility.js';
@@ -50,6 +63,11 @@ export interface CreateChatApiOptions {
   readonly canonicalCompatibility?: ChatCanonicalCompatibilityOptions;
   /** 工作区 provider 注册表：provider 引用形态（connectionId）在提交边界解析为该次 Run 的路由。 */
   readonly providerConnections?: ProviderConnectionStore;
+  /** 租户级默认 Harness 设置存储。 */
+  readonly settingsStore?: Pick<RunAgentSettingsStore, 'getRunAgentSettings'>;
+  /** ACP 常驻进程池；缺省在 createChatApi 内创建并在 onClose 回收。 */
+  readonly acpPool?: HarnixAcpPool;
+  readonly workspaceCwd?: string;
   /** 凭据解密后端；引用形态解析必需，缺失即稳定拒绝（fail-closed）。 */
   readonly secretBackend?: SecretBackend;
   readonly tenantId?: string;
@@ -101,14 +119,38 @@ const resolveProviderSelection = async (
   return { adapterKind: connection.adapterKind, baseUrl: connection.baseUrl, modelId, apiKey };
 };
 
-const liveClient = (route: LiveProviderRoute, transcript: readonly LiveProviderTurnMessage[], liveClientFactory: CreateChatApiOptions['liveClientFactory']): Pick<LocalAgentClient, 'run'> =>
-  liveClientFactory !== undefined ? liveClientFactory({ route, transcript }) : createLiveProviderAgentClient({ route, transcript });
+const liveClient = (
+  input: {
+    readonly kind: HarnessKind;
+    readonly settings: HarnixSettings;
+    readonly route?: LiveProviderRoute;
+    readonly acpAgentId?: string;
+    readonly acpPool: HarnixAcpPool;
+    readonly sessionId: string;
+    readonly cwd?: string;
+    readonly transcript: readonly LiveProviderTurnMessage[];
+  },
+  liveClientFactory: CreateChatApiOptions['liveClientFactory']
+): Pick<LocalAgentClient, 'run'> =>
+  liveClientFactory !== undefined && input.route !== undefined
+    ? liveClientFactory({ route: input.route, transcript: input.transcript })
+    : createLiveProviderAgentClient({
+        kind: input.kind,
+        settings: input.settings,
+        ...(input.route === undefined ? {} : { route: input.route }),
+        ...(input.acpAgentId === undefined ? {} : { acpAgentId: input.acpAgentId }),
+        acpPool: input.acpPool,
+        sessionId: input.sessionId,
+        ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+        transcript: input.transcript,
+      });
 
 export async function createChatApi(options: CreateChatApiOptions): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, ajv: { customOptions: { removeAdditional: false } } });
   const tenantId = options.tenantId ?? 'tenant-local';
   const metrics = options.metrics ?? new OtlpChatMetricRecorder();
   const now = options.now ?? (() => new Date());
+  const acpPool = options.acpPool ?? new HarnixAcpPool();
   const streamControllers = new Set<AbortController>();
   const executions = new Set<ReturnType<LocalAgentClient['run']>>();
 
@@ -127,7 +169,72 @@ export async function createChatApi(options: CreateChatApiOptions): Promise<Fast
     recordMetric('chat.completion_ms', Math.max(0, restartTime.getTime() - Date.parse(run.startedAt)), { ...metricContext, first_token_recorded: false });
   }
 
-  const invokeRun = async (runId: string, route: LiveProviderRoute): Promise<void> => {
+  const loadEffectiveHarnixSettings = async (): Promise<HarnixSettings> => {
+    const record = options.settingsStore === undefined
+      ? undefined
+      : await options.settingsStore.getRunAgentSettings(tenantId).catch(() => undefined);
+    if (record?.harnixSettings !== undefined && record.harnixSettings !== null) {
+      try {
+        return normalizeHarnixSettings(record.harnixSettings);
+      } catch {
+        // Fallback to default settings if persisted value is malformed.
+      }
+    }
+    const base = defaultHarnixSettings();
+    if (record?.providerConnectionId !== undefined && record.providerConnectionId.length > 0) {
+      return normalizeHarnixSettings({
+        ...base,
+        native: { ...base.native, providerInstanceId: record.providerConnectionId },
+      });
+    }
+    return base;
+  };
+
+  const resolveExecutionTarget = async (
+    sessionId: string,
+    bodyHarnessKind?: HarnessKind,
+    bodyAcpAgentId?: string,
+    bodyProvider?: unknown
+  ): Promise<{
+    readonly kind: HarnessKind;
+    readonly settings: HarnixSettings;
+    readonly route?: LiveProviderRoute;
+    readonly acpAgentId?: string;
+  }> => {
+    const settings = await loadEffectiveHarnixSettings();
+    const session = typeof options.store.getSession === 'function'
+      ? await options.store.getSession(tenantId, sessionId)
+      : undefined;
+    const kind: HarnessKind = bodyHarnessKind ?? session?.harnessKind ?? settings.defaultKind;
+
+    if (kind === 'acp') {
+      const acpAgentId = (bodyAcpAgentId ?? session?.acpAgentId ?? settings.acp.defaultAgentId).trim();
+      try {
+        acpPool.assertSessionCapacity(sessionId, settings, acpAgentId, options.workspaceCwd);
+      } catch (err) {
+        if (err instanceof HarnixAcpCapacityError) {
+          throw err;
+        }
+        const message = err instanceof HarnixError || err instanceof Error ? err.message : 'ACP harness unavailable';
+        throw new ChatStoreError('CHAT_HARNESS_UNAVAILABLE', message, false);
+      }
+      return { kind, settings, acpAgentId };
+    }
+
+    const kindCfg = settings[kind];
+    const effectiveProvider = bodyProvider !== undefined
+      ? bodyProvider
+      : kindCfg.providerInstanceId !== undefined
+        ? { connectionId: kindCfg.providerInstanceId, ...(kindCfg.model !== undefined ? { modelId: kindCfg.model } : {}) }
+        : undefined;
+    const route = await resolveProviderSelection(effectiveProvider, options.providerConnections, options.secretBackend, tenantId);
+    return { kind, settings, route };
+  };
+
+  const invokeRun = async (
+    runId: string,
+    target: { readonly kind: HarnessKind; readonly settings: HarnixSettings; readonly route?: LiveProviderRoute; readonly acpAgentId?: string }
+  ): Promise<void> => {
     const run = await options.store.getRun(tenantId, runId);
     if (!run || run.status !== 'active') return;
     const started = now().getTime();
@@ -153,7 +260,16 @@ export async function createChatApi(options: CreateChatApiOptions): Promise<Fast
       execution = await runChatAgentPath({
         tenantId, sessionId: run.sessionId, runId: run.runId, attempt: run.attempt,
         userMessageId: userMessage.messageId, legacySpec: spec,
-        legacyClient: liveClient(route, transcript, options.liveClientFactory),
+        legacyClient: liveClient({
+          kind: target.kind,
+          settings: target.settings,
+          ...(target.route === undefined ? {} : { route: target.route }),
+          ...(target.acpAgentId === undefined ? {} : { acpAgentId: target.acpAgentId }),
+          acpPool,
+          sessionId: run.sessionId,
+          ...(options.workspaceCwd === undefined ? {} : { cwd: options.workspaceCwd }),
+          transcript,
+        }, options.liveClientFactory),
         signal: invocationController.signal,
         deadlineAt: started + 60_000,
         ...(options.canonicalCompatibility === undefined ? {} : { canonical: options.canonicalCompatibility }),
@@ -220,7 +336,9 @@ export async function createChatApi(options: CreateChatApiOptions): Promise<Fast
   });
 
   app.post<{ Params: { sessionId: string } }>('/v1/chat/sessions/:sessionId/archive', async (request) => {
-    return options.store.archiveSession(tenantId, request.params.sessionId, now().toISOString());
+    const session = await options.store.archiveSession(tenantId, request.params.sessionId, now().toISOString());
+    await acpPool.closeSession(request.params.sessionId);
+    return session;
   });
 
   app.post<{ Params: { sessionId: string } }>('/v1/chat/sessions/:sessionId/unarchive', async (request) => {
@@ -229,14 +347,32 @@ export async function createChatApi(options: CreateChatApiOptions): Promise<Fast
 
   app.delete<{ Params: { sessionId: string } }>('/v1/chat/sessions/:sessionId', async (request, reply) => {
     await options.store.deleteSession(tenantId, request.params.sessionId);
+    await acpPool.closeSession(request.params.sessionId);
     return reply.code(204).send();
   });
 
   app.post<{ Body: CreateSessionRequest }>('/v1/chat/sessions', {
     schema: { body: CreateSessionRequestSchema }
   }, async (request, reply) => {
-    const session = await options.store.createSession(tenantId, `session-${randomUUID()}`, request.body.title, now().toISOString());
+    const session = await options.store.createSession(tenantId, `session-${randomUUID()}`, request.body.title, now().toISOString(), {
+      ...(request.body.harnessKind === undefined ? {} : { harnessKind: request.body.harnessKind }),
+      ...(request.body.acpAgentId === undefined ? {} : { acpAgentId: request.body.acpAgentId }),
+    });
     return reply.code(201).send(session);
+  });
+
+  app.patch<{ Params: { sessionId: string }; Body: UpdateSessionHarnessRequest }>('/v1/chat/sessions/:sessionId', {
+    schema: { body: UpdateSessionHarnessRequestSchema }
+  }, async (request) => {
+    return options.store.updateSessionHarness(
+      tenantId,
+      request.params.sessionId,
+      {
+        harnessKind: request.body.harnessKind,
+        ...(request.body.acpAgentId === undefined ? {} : { acpAgentId: request.body.acpAgentId }),
+      },
+      now().toISOString()
+    );
   });
 
   app.get<{ Params: { sessionId: string } }>('/v1/chat/sessions/:sessionId', async (request) => {
@@ -251,24 +387,36 @@ export async function createChatApi(options: CreateChatApiOptions): Promise<Fast
   app.post<{ Params: { sessionId: string }; Body: SubmitMessageRequest }>('/v1/chat/sessions/:sessionId/messages', {
     schema: { body: SubmitMessageRequestSchema }
   }, async (request, reply) => {
-    const route = await resolveProviderSelection(request.body.provider, options.providerConnections, options.secretBackend, tenantId);
+    const target = await resolveExecutionTarget(
+      request.params.sessionId,
+      request.body.harnessKind,
+      request.body.acpAgentId,
+      request.body.provider
+    );
     const messageId = `message-${randomUUID()}`;
     const runId = `run-${randomUUID()}`;
     const accepted = await options.store.acceptUserMessage({ tenantId, sessionId: request.params.sessionId, messageId, runId, parts: request.body.parts, now: now().toISOString() });
     const durable = await options.store.getMessage(tenantId, messageId);
     if (!durable) throw new ChatStoreError('CHAT_STORE_UNAVAILABLE', 'User Message commit could not be confirmed', true);
     options.onSequencingEvidence?.({ step: 'message.commit.confirmed', messageId, runId, observedAt: now().toISOString() });
-    void invokeRun(runId, route);
+    void invokeRun(runId, target);
     return reply.code(202).send({ message: accepted.message, run: accepted.run });
   });
 
   app.post<{ Params: { runId: string }; Body: RetryRunRequest | undefined }>('/v1/chat/runs/:runId/retry', async (request, reply) => {
-    const route = await resolveProviderSelection(request.body?.provider, options.providerConnections, options.secretBackend, tenantId);
+    const prior = await options.store.getRun(tenantId, request.params.runId);
+    if (!prior) throw new ChatStoreError('CHAT_RUN_NOT_FOUND', 'Chat run does not exist');
+    const target = await resolveExecutionTarget(
+      prior.sessionId,
+      request.body?.harnessKind,
+      request.body?.acpAgentId,
+      request.body?.provider
+    );
     const run = await options.store.createRetryRun(tenantId, request.params.runId, `run-${randomUUID()}`, now().toISOString());
     const durable = await options.store.getMessage(tenantId, run.userMessageId);
     if (!durable) throw new ChatStoreError('CHAT_STORE_UNAVAILABLE', 'Retry source Message commit could not be confirmed', true);
     options.onSequencingEvidence?.({ step: 'message.commit.confirmed', messageId: durable.messageId, runId: run.runId, observedAt: now().toISOString() });
-    void invokeRun(run.runId, route);
+    void invokeRun(run.runId, target);
     return reply.code(202).send({ run });
   });
 
@@ -348,11 +496,16 @@ export async function createChatApi(options: CreateChatApiOptions): Promise<Fast
   });
 
   app.setErrorHandler((cause, _request, reply) => {
+    if (cause instanceof HarnixAcpCapacityError) {
+      const error = errorOf('CHAT_ACP_CAPACITY_EXCEEDED', cause.message, true);
+      void reply.code(503).header('Retry-After', String(cause.retryAfterSeconds)).send({ error });
+      return;
+    }
     const error = cause instanceof ChatStoreError
       ? errorOf(cause.code, cause.message, cause.retryable)
       : errorOf('CHAT_INVALID_REQUEST', cause instanceof Error ? cause.message : 'Invalid Chat request', false);
     const status = error.code === 'CHAT_SESSION_NOT_FOUND' || error.code === 'CHAT_RUN_NOT_FOUND' ? 404
-      : error.code === 'CHAT_RUN_NOT_RETRYABLE' || error.code === 'CHAT_PROVIDER_DEPENDENCY_MISSING' ? 409 : error.code === 'CHAT_STORE_UNAVAILABLE' ? 503 : 400;
+      : error.code === 'CHAT_RUN_NOT_RETRYABLE' || error.code === 'CHAT_PROVIDER_DEPENDENCY_MISSING' || error.code === 'CHAT_HARNESS_UNAVAILABLE' ? 409 : error.code === 'CHAT_STORE_UNAVAILABLE' ? 503 : 400;
     void reply.code(status).send({ error });
   });
 
@@ -360,6 +513,7 @@ export async function createChatApi(options: CreateChatApiOptions): Promise<Fast
     for (const controller of streamControllers) controller.abort();
     for (const execution of executions) execution.cancel();
     await Promise.allSettled([...executions].map((execution) => execution.result));
+    await acpPool.close();
   });
 
   return app;

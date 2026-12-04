@@ -9,6 +9,7 @@ import {
   createLivePackageAgentClient,
   createLocalKernelComposition,
   PACKAGE_RUN_SYSTEM_PROMPT,
+  type HarnixSettings,
   type LiveProviderProgressObserver,
   type LiveProviderRoute,
   type LiveProviderToolExecutor,
@@ -240,12 +241,15 @@ export async function createWorkerRuntime(config = readWorkerRuntimeConfig()): P
           maxOutputTokens?: number,
           capabilityRefs?: readonly string[],
           onProgress?: LiveProviderProgressObserver,
-          validateFinalOutput?: (text: string) => string | undefined
+          validateFinalOutput?: (text: string) => string | undefined,
+          harnixOptions?: { readonly kind?: 'native' | 'pi'; readonly settings?: HarnixSettings }
         ) => {
           const bundle = mode === 'package' ? resolveCapabilityBundle(capabilityRefs) : undefined;
           return createLivePackageAgentClient({
             route,
             systemPrompt: mode === 'package' ? PACKAGE_RUN_SYSTEM_PROMPT : CHAT_SLICE_SYSTEM_PROMPT,
+            ...(harnixOptions?.kind === undefined ? {} : { kind: harnixOptions.kind }),
+            ...(harnixOptions?.settings === undefined ? {} : { settings: harnixOptions.settings }),
             ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
             ...(bundle === undefined ? {} : { tools: bundle.tools, executeTool: bundle.executeTool }),
             ...(onProgress === undefined ? {} : { onProgress }),

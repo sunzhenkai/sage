@@ -26,5 +26,10 @@ export const CHAT_MIGRATIONS = [
     version: '005_chat_archive',
     url: new URL('../migrations/005_chat_archive.sql', import.meta.url),
     checksumSha256: '11b79da67208a03748b55896dbf0a2f74f41fbde6b0734ddf053378c6271abd8'
+  },
+  {
+    version: '006_chat_session_harness',
+    url: new URL('../migrations/006_chat_session_harness.sql', import.meta.url),
+    checksumSha256: 'e6760dfc0be0e808631836d8f1d5a1ef30f70e936b1432c80df377e4906a12a6'
   }
 ] as const satisfies readonly PostgresMigration[];

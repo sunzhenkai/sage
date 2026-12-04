@@ -66,6 +66,7 @@ interface RunAgentSettingsRow extends QueryResultRow {
   /** 可能含 legacy 值（echo/auto/minimax），读取时归一为 unset（undefined）。 */
   tenant_id: string; default_provider: string;
   provider_connection_id: string | null;
+  harnix_settings: unknown | null;
   updated_at: Date | string; updated_by: string;
 }
 
@@ -145,7 +146,8 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       new URL('../../task-domain/migrations/010_task_state_generation.sql', import.meta.url),
       new URL('../../task-domain/migrations/011_artifact_role.sql', import.meta.url),
       new URL('../../task-domain/migrations/012_ssh_targets.sql', import.meta.url),
-      new URL('../../task-domain/migrations/013_net_probe_rules.sql', import.meta.url)
+      new URL('../../task-domain/migrations/013_net_probe_rules.sql', import.meta.url),
+      new URL('../../task-domain/migrations/014_harnix_settings.sql', import.meta.url)
     ];
     const migrations = (await Promise.all(migrationUrls.map((url) => readFile(url, 'utf8'))))
       .map((sql) => sql.replace(/^\s*BEGIN;\s*/, '').replace(/\s*COMMIT;\s*$/, '').trim());
@@ -794,38 +796,51 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
   async getRunAgentSettings(tenantId: string): Promise<RunAgentSettingsRecord | undefined> {
     if (typeof tenantId !== 'string') throw new TaskStoreError('getRunAgentSettings.invalid');
     const result = await this.#query<RunAgentSettingsRow>('getRunAgentSettings', `SELECT
-      tenant_id, default_provider, provider_connection_id, updated_at, updated_by
+      tenant_id, default_provider, provider_connection_id, harnix_settings, updated_at, updated_by
       FROM run_agent_settings WHERE tenant_id=$1`, [tenantId]);
     const row = result.rows[0];
     if (row === undefined) return undefined;
-    // legacy 形态（default_provider 为 echo/auto/minimax，或 connection 缺 id）读取时归一为 unset（无默认 provider），不写回。
-    if (row.default_provider !== 'connection' || typeof row.provider_connection_id !== 'string' || row.provider_connection_id.length === 0) {
+    const hasConnection = row.default_provider === 'connection' && typeof row.provider_connection_id === 'string' && row.provider_connection_id.length > 0;
+    const hasHarnix = row.harnix_settings !== null && row.harnix_settings !== undefined;
+    // legacy 形态（default_provider 为 echo/auto/minimax 且无 harnix_settings）读取时归一为 unset，不写回。
+    if (!hasConnection && !hasHarnix) {
       return undefined;
     }
     return {
       tenantId: row.tenant_id,
-      providerConnectionId: row.provider_connection_id,
+      ...(hasConnection ? { providerConnectionId: row.provider_connection_id! } : {}),
+      ...(hasHarnix ? { harnixSettings: row.harnix_settings } : {}),
       updatedAt: iso(row.updated_at),
       updatedBy: row.updated_by
     };
   }
 
   async upsertRunAgentSettings(record: RunAgentSettingsRecord): Promise<{ readonly status: 'stored' | 'existing' }> {
+    const hasConnection = typeof record?.providerConnectionId === 'string' && record.providerConnectionId.length > 0;
+    const hasHarnix = record?.harnixSettings !== undefined && record.harnixSettings !== null;
     if (record === null || typeof record !== 'object' || typeof record.tenantId !== 'string'
-      || typeof record.providerConnectionId !== 'string' || record.providerConnectionId.length === 0
+      || (!hasConnection && !hasHarnix)
       || typeof record.updatedAt !== 'string' || typeof record.updatedBy !== 'string') {
       throw new TaskStoreError('upsertRunAgentSettings.invalid');
     }
     const upserted = await this.#query('upsertRunAgentSettings', `INSERT INTO run_agent_settings
-      (tenant_id, default_provider, provider_connection_id, updated_at, updated_by)
-      VALUES ($1,$2,$3,$4,$5)
+      (tenant_id, default_provider, provider_connection_id, harnix_settings, updated_at, updated_by)
+      VALUES ($1,$2,$3,$4::jsonb,$5,$6)
       ON CONFLICT (tenant_id) DO UPDATE SET
         default_provider=EXCLUDED.default_provider,
         provider_connection_id=EXCLUDED.provider_connection_id,
+        harnix_settings=EXCLUDED.harnix_settings,
         updated_at=EXCLUDED.updated_at,
         updated_by=EXCLUDED.updated_by
       RETURNING (xmax = 0) AS inserted`,
-    [record.tenantId, 'connection', record.providerConnectionId, iso(record.updatedAt), record.updatedBy]);
+    [
+      record.tenantId,
+      hasConnection ? 'connection' : 'auto',
+      hasConnection ? record.providerConnectionId! : null,
+      hasHarnix ? JSON.stringify(record.harnixSettings) : null,
+      iso(record.updatedAt),
+      record.updatedBy
+    ]);
     // 单例 upsert：无并发写者场景下同值重写视为 existing，语义与 package input 幂等一致。
     return { status: upserted.rows[0]?.inserted === true ? 'stored' : 'existing' };
   }
