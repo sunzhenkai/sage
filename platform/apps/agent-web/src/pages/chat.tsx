@@ -5,12 +5,13 @@ import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { PageHeader } from '@/components/layout/app-shell';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Input, Select } from '@/components/ui/input';
 import { Empty, ErrorState, Kbd } from '@/components/ui/misc';
 import { LoadingState, formatElapsed } from '@/components/bui/loading-state';
 import { PageColumn, PageContent, Quiet, SubPane } from '@/components/layout/page';
 import { PromptBar, UserBubble, type PromptMenuItem, type PromptModel } from '@/components/bui/prompt-bar';
 import { defaultSelectionKey, parseSelectionKey, pickerOptions } from '@/lib/connection-models';
+import { resolveChatSelectionForKind } from '@/lib/harness-settings';
 import { ArchiveToggle, SessionHeader, SessionList } from '@/components/bui/session-list';
 import { AgentResponse } from '@/components/bui/agent-response';
 import { StreamingText } from '@/components/bui/streaming-text';
@@ -23,7 +24,7 @@ import { errorDisplay } from '@/lib/error-message';
 import { useLocale, useT } from '@/lib/i18n';
 import { isMock } from '@/lib/mock';
 import { streamTimeline, type StreamState } from '@/lib/sse';
-import type { ChatRun, TimelineEvent } from '@/lib/types';
+import type { ChatRun, HarnessKind, TimelineEvent } from '@/lib/types';
 import { cn, formatTime, relativeTime, shortId } from '@/lib/utils';
 import { ChartCard, StackedBars, useChartTheme } from '@/components/charts';
 
@@ -123,6 +124,8 @@ function SessionView({ sessionId }: { sessionId: string }) {
   const providers = useQuery({ queryKey: ['providers', 'settings'], queryFn: api.providers.settings, retry: false });
   /** Picker key for the chosen (connection, model) pair; '' = server default. */
   const [selection, setSelection] = useState<string>('');
+  const [harnessKind, setHarnessKind] = useState<HarnessKind>('native');
+  const [acpAgentId, setAcpAgentId] = useState<string>('');
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [stream, setStream] = useState<StreamState>('connecting');
@@ -132,13 +135,25 @@ function SessionView({ sessionId }: { sessionId: string }) {
   const [tab, setTab] = useState<'chat' | 'runs'>('chat');
   const tasks = useQuery({ queryKey: ['tasks'], queryFn: () => api.tasks.list({ limit: 200 }), retry: false });
 
-  // Start on the default connection's default model; fall back to it again when the chosen model disappears.
+  // Sync session harness & bound model from session detail and global settings.
+  useEffect(() => {
+    const s = detail.data?.session;
+    const hSettings = providers.data?.harnixSettings;
+    const effectiveKind = s?.harnessKind ?? hSettings?.defaultKind ?? 'native';
+    setHarnessKind(effectiveKind);
+    setAcpAgentId(s?.acpAgentId ?? hSettings?.acp.defaultAgentId ?? '');
+  }, [detail.data?.session, providers.data?.harnixSettings]);
+
+  // Start on the bound model for the active harness kind; fall back to default when missing.
   useEffect(() => {
     const data = providers.data;
-    if (!data || (selection && pickerOptions(data.providers).some((option) => option.key === selection))) return;
-    const next = defaultSelectionKey(data.providers, data.providerConnectionId);
+    if (!data || harnessKind === 'acp') return;
+    if (selection && pickerOptions(data.providers).some((option) => option.key === selection)) return;
+    const next = data.harnixSettings
+      ? resolveChatSelectionForKind(harnessKind, data.harnixSettings, data.providers, data.providerConnectionId)
+      : defaultSelectionKey(data.providers, data.providerConnectionId);
     if (next !== selection) setSelection(next);
-  }, [providers.data, selection]);
+  }, [providers.data, selection, harnessKind]);
 
   useEffect(() => {
     let stop: (() => void) | undefined;
@@ -159,11 +174,29 @@ function SessionView({ sessionId }: { sessionId: string }) {
 
   useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' }); }, [events.length]);
 
+  const updateSessionHarness = useMutation({
+    mutationFn: (next: { harnessKind: HarnessKind; acpAgentId?: string | null }) =>
+      api.chat.updateSessionHarness(sessionId, next),
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['chat', 'session', sessionId] }); }
+  });
   const send = useMutation({
-    mutationFn: (text: string) => api.chat.submit(sessionId, text, parseSelectionKey(selection)),
+    mutationFn: (text: string) =>
+      api.chat.submit(
+        sessionId,
+        text,
+        harnessKind === 'acp' ? undefined : parseSelectionKey(selection),
+        { harnessKind, ...(harnessKind === 'acp' && acpAgentId ? { acpAgentId } : {}) }
+      ),
     onSuccess: () => { setDraft(''); void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] }); }
   });
-  const retry = useMutation({ mutationFn: (runId: string) => api.chat.retryRun(runId, parseSelectionKey(selection)) });
+  const retry = useMutation({
+    mutationFn: (runId: string) =>
+      api.chat.retryRun(
+        runId,
+        harnessKind === 'acp' ? undefined : parseSelectionKey(selection),
+        { harnessKind, ...(harnessKind === 'acp' && acpAgentId ? { acpAgentId } : {}) }
+      )
+  });
   const archive = useMutation({
     mutationFn: () => (detail.data?.session.archivedAt ? api.chat.unarchive(sessionId) : api.chat.archive(sessionId)),
     onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['chat'] }); }
@@ -225,6 +258,57 @@ function SessionView({ sessionId }: { sessionId: string }) {
       <PageColumn width="chat" className="pb-5 pt-3">
         <div>
           <PromptBar value={draft} onChange={setDraft} onSubmit={submit} models={models} model={selection} onModel={setSelection} sources={sources} commands={commands} busy={send.isPending}
+            hideModelPicker={harnessKind === 'acp'}
+            leadingTools={
+              <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                <Select
+                  aria-label={t('providers.harness.chatKindAria')}
+                  value={harnessKind}
+                  className="h-7 w-[92px] text-[12px]"
+                  onChange={(e) => {
+                    const nextKind = e.target.value as HarnessKind;
+                    setHarnessKind(nextKind);
+                    if (nextKind !== 'acp' && providers.data) {
+                      setSelection(
+                        resolveChatSelectionForKind(
+                          nextKind,
+                          providers.data.harnixSettings,
+                          providers.data.providers,
+                          providers.data.providerConnectionId
+                        )
+                      );
+                    }
+                    const nextAcpId = nextKind === 'acp' ? (acpAgentId || providers.data?.harnixSettings?.acp.defaultAgentId || '') : null;
+                    if (nextKind === 'acp' && nextAcpId) setAcpAgentId(nextAcpId);
+                    updateSessionHarness.mutate({
+                      harnessKind: nextKind,
+                      ...(nextKind === 'acp' ? { acpAgentId: nextAcpId || null } : { acpAgentId: null }),
+                    });
+                  }}
+                >
+                  <option value="native">native</option>
+                  <option value="pi">pi</option>
+                  <option value="acp">acp</option>
+                </Select>
+                {harnessKind === 'acp' ? (
+                  <Select
+                    aria-label={t('providers.harness.chatAcpAgentAria')}
+                    value={acpAgentId}
+                    className="h-7 w-[120px] text-[12px]"
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setAcpAgentId(nextId);
+                      updateSessionHarness.mutate({ harnessKind: 'acp', acpAgentId: nextId || null });
+                    }}
+                  >
+                    <option value="">{t('providers.runAgent.unset')}</option>
+                    {Object.values(providers.data?.harnixSettings?.acp.agents ?? {}).map((agent) => (
+                      <option key={agent.id} value={agent.id}>{agent.name || agent.id}</option>
+                    ))}
+                  </Select>
+                ) : null}
+              </div>
+            }
             placeholder={isMock() ? t('chat.composer.mockPlaceholder') : t('chat.composer.placeholder')}
             status={send.error ? <span className="w-[220px] truncate text-[12px] text-red">{errorDisplay(send.error).text}</span> : busy ? <LoadingState label={t('status.running')} className="mr-1 scale-90" /> : null} />
         </div>

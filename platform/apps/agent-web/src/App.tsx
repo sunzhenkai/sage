@@ -31,6 +31,8 @@ export function App() {
           <Route path="schedules" element={<SchedulesPage />} />
           <Route path="schedules/:scheduleId" element={<ScheduleDetailPage />} />
           <Route path="providers" element={<ProvidersPage />} />
+          <Route path="settings/harness" element={<Navigate to="/providers" replace />} />
+          <Route path="settings/models" element={<Navigate to="/providers" replace />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="settings/:section" element={<SettingsPage />} />
           <Route path="*" element={<NotFoundPage />} />

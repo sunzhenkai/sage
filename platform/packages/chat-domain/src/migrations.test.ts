@@ -4,8 +4,8 @@ import { CHAT_MIGRATIONS } from './migrations.js';
 
 describe('Chat migration manifest', () => {
   it('pins paths, order, and immutable checksums', async () => {
-    expect(CHAT_MIGRATIONS.map((item) => item.version)).toEqual(['001_chat', '002_chat_history', '003_chat_promotion_handoff', '004_chat_source_quiesce', '005_chat_archive']);
-    expect(CHAT_MIGRATIONS.map((item) => item.url.pathname.endsWith(`/migrations/${item.version}.sql`))).toEqual([true, true, true, true, true]);
+    expect(CHAT_MIGRATIONS.map((item) => item.version)).toEqual(['001_chat', '002_chat_history', '003_chat_promotion_handoff', '004_chat_source_quiesce', '005_chat_archive', '006_chat_session_harness']);
+    expect(CHAT_MIGRATIONS.map((item) => item.url.pathname.endsWith(`/migrations/${item.version}.sql`))).toEqual([true, true, true, true, true, true]);
     for (const migration of CHAT_MIGRATIONS) await expect(loadMigration(migration)).resolves.toMatchObject({ checksumSha256: migration.checksumSha256 });
   });
 });

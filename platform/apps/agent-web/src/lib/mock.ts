@@ -419,7 +419,29 @@ function mockRead(path: string, query: MockQuery): unknown {
   if (p === '/v1/api-stats/api-keys') return mockApiStatsKeys();
   r = m(/^\/v1\/api-stats\/api-keys\/([^/]+)$/); if (r) return mockApiStatsKeyDetail(decodeURIComponent(r[1]!));
   if (p === '/v1/provider-connections') return { schemaVersion: 'ProviderConnections.v1', connections: providers };
-  if (p === '/v1/run-agent/settings') return { schemaVersion: 'RunAgentSettings.v2', unset: false, providerConnectionId: 'conn-openai', updatedAt: iso(NOW - 2 * DAY), updatedBy: 'principal://demo', providers: providers.map((x) => ({ id: x.id, name: x.name, modelId: x.modelId, models: x.models, available: true })) };
+  if (p === '/v1/run-agent/settings') return {
+    schemaVersion: 'RunAgentSettings.v2',
+    unset: false,
+    providerConnectionId: 'conn-openai',
+    harnixSettings: {
+      version: 1,
+      defaultKind: 'native',
+      native: { providerInstanceId: 'conn-openai', model: 'gpt-4o-mini', maxTurns: 8, maxToolCalls: 32, maxToolCallsPerTurn: 4, timeoutMs: 180_000, includeUsage: true, permissionMode: 'readonly' },
+      pi: { providerInstanceId: 'conn-openai', model: 'gpt-4o-mini', reasoning: false, contextWindow: 128_000, maxTokens: 4_096, maxTurns: 8, maxToolCalls: 32, maxToolCallsPerTurn: 4, timeoutMs: 180_000, permissionMode: 'readonly' },
+      acp: { defaultAgentId: '', maxConcurrentSessions: 4, defaults: { readonlyOnly: true, onUnavailable: 'error' }, agents: {} }
+    },
+    acpAgentsStatus: [],
+    updatedAt: iso(NOW - 2 * DAY),
+    updatedBy: 'principal://demo',
+    providers: providers.map((x) => ({ id: x.id, name: x.name, modelId: x.modelId, models: x.models, available: true }))
+  };
+  if (p === '/v1/harness/descriptors') return {
+    descriptors: [
+      { id: 'native', name: 'Native Harness', summary: 'Built-in fetch + SSE loop', requiresProvider: true, capabilities: ['streaming', 'tools'] },
+      { id: 'pi', name: 'Pi Harness', summary: '@harnix/pi adapter', requiresProvider: true, capabilities: ['streaming', 'thinking', 'tools'] },
+      { id: 'acp', name: 'ACP Agent', summary: 'External stdio JSON-RPC ACP agent', requiresProvider: false, capabilities: ['streaming', 'tools', 'plan'] }
+    ]
+  };
   if (p === '/v1/provider-catalog/status') return { source: 'models-dev', availability: 'available', projection: 'ready', providerCount: catalogProviders.length, modelCount: catalogModels.length, lastSuccessAt: iso(NOW - 6 * 3_600_000), nextSyncAt: iso(NOW + 18 * 3_600_000) };
   if (p === '/v1/provider-catalog/providers') {
     const { items, truncated } = catalogFilter(query, catalogProviders, (item) => `${item.name}\n${item.providerId}`, limitOf(query, 50));

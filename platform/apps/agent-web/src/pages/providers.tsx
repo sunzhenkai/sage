@@ -10,6 +10,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Field, Input, Select } from '@/components/ui/input';
 import { Pill } from '@/components/ui/list';
 import { ErrorState, Loading, Mono } from '@/components/ui/misc';
+import { HarnessSettingsPanel } from '@/components/providers/harness-settings-panel';
 import { StatusIcon, statusLabelKey } from '@/components/ui/status';
 import { ChartCard, Legend, StackedBars, useChartTheme } from '@/components/charts';
 import { api } from '@/lib/api';
@@ -75,6 +76,12 @@ export function ProvidersPage() {
         <Section title={t('providers.usage.title')} description={isMock() ? t('providers.usage.descriptionMock') : t('providers.usage.descriptionLive')}>
           {isMock() && items.length ? <ProviderUsage names={items.map((c) => c.name)} /> : <Quiet>{t('providers.usage.empty')}</Quiet>}
         </Section>
+
+        <HarnessSettingsPanel
+          connections={items}
+          harnixSettings={settings.data?.harnixSettings}
+          acpAgentsStatus={settings.data?.acpAgentsStatus}
+        />
 
         <SettingsGroup title={t('providers.runAgent.title')} description={t('providers.runAgent.description')}>
           <SettingsRow label={t('providers.runAgent.defaultConnection')} description={settings.data?.updatedBy ? t('providers.runAgent.updatedBy', { time: formatTime(settings.data.updatedAt), user: settings.data.updatedBy }) : undefined}>

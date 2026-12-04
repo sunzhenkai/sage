@@ -4,7 +4,7 @@ import type { ChatModelSelection } from './connection-models';
 import type {
   ApiStatsErrorItem, ApiStatsKeyDetailResponse, ApiStatsKeysResponse, ApiStatsOverview, ApiStatsQuery, ApiStatsRouteItem, ApiStatsRouteSort,
   AppCreateResult, AppDetail, AppDraft, AppRelease, AppReleaseDetail, AppReleaseResult, AppRunDetail, AppRunList, AppSummary,
-  CatalogModelPage, CatalogProviderPage, CatalogStatus, ChatRun, Message,
+  CatalogModelPage, CatalogProviderPage, CatalogStatus, ChatRun, HarnixSettings, HarnessDescriptor, HarnessHealthCheckResult, HarnessKind, Message,
   NetProbeRule, NetProbeRuleWrite,
   PackageRunResult, ProviderConnection,
   ProviderConnectionCheck, ProviderConnectionCheckResult, ProviderConnectionModelsQuery, ProviderConnectionModelsResult, ProviderConnectionWrite, RunAgentSettings,
@@ -115,15 +115,36 @@ export const api = {
 
   chat: {
     listSessions: (query: { limit?: number | undefined; q?: string | undefined; archived?: boolean | undefined; cursor?: string | undefined; locale?: string | undefined } = {}) => request<SessionList>('GET', '/v1/chat/sessions', { query }),
-    createSession: (title?: string) => request<Session>('POST', '/v1/chat/sessions', { body: title ? { title } : {} }),
+    createSession: (title?: string, harness?: { harnessKind?: HarnessKind | undefined; acpAgentId?: string | undefined }) => request<Session>('POST', '/v1/chat/sessions', {
+      body: {
+        ...(title ? { title } : {}),
+        ...(harness?.harnessKind ? { harnessKind: harness.harnessKind } : {}),
+        ...(harness?.acpAgentId ? { acpAgentId: harness.acpAgentId } : {}),
+      }
+    }),
+    updateSessionHarness: (id: string, body: { harnessKind: HarnessKind; acpAgentId?: string | null }) =>
+      request<Session>('PATCH', `/v1/chat/sessions/${enc(id)}`, { body }),
     getSession: (id: string) => request<SessionDetail>('GET', `/v1/chat/sessions/${enc(id)}`),
     archive: (id: string) => request<Session>('POST', `/v1/chat/sessions/${enc(id)}/archive`),
     unarchive: (id: string) => request<Session>('POST', `/v1/chat/sessions/${enc(id)}/unarchive`),
     remove: (id: string) => request<void>('DELETE', `/v1/chat/sessions/${enc(id)}`),
-    submit: (id: string, text: string, provider?: ChatModelSelection) => request<{ message: Message; run: ChatRun }>('POST', `/v1/chat/sessions/${enc(id)}/messages`, {
-      body: { parts: [{ kind: 'text', text }], ...(provider ? { provider: providerBody(provider) } : {}) }
-    }),
-    retryRun: (runId: string, provider?: ChatModelSelection) => request<{ run: ChatRun }>('POST', `/v1/chat/runs/${enc(runId)}/retry`, { body: provider ? { provider: providerBody(provider) } : {} }),
+    submit: (id: string, text: string, provider?: ChatModelSelection, harness?: { harnessKind?: HarnessKind | undefined; acpAgentId?: string | undefined }) =>
+      request<{ message: Message; run: ChatRun }>('POST', `/v1/chat/sessions/${enc(id)}/messages`, {
+        body: {
+          parts: [{ kind: 'text', text }],
+          ...(provider ? { provider: providerBody(provider) } : {}),
+          ...(harness?.harnessKind ? { harnessKind: harness.harnessKind } : {}),
+          ...(harness?.acpAgentId ? { acpAgentId: harness.acpAgentId } : {}),
+        }
+      }),
+    retryRun: (runId: string, provider?: ChatModelSelection, harness?: { harnessKind?: HarnessKind | undefined; acpAgentId?: string | undefined }) =>
+      request<{ run: ChatRun }>('POST', `/v1/chat/runs/${enc(runId)}/retry`, {
+        body: {
+          ...(provider ? { provider: providerBody(provider) } : {}),
+          ...(harness?.harnessKind ? { harnessKind: harness.harnessKind } : {}),
+          ...(harness?.acpAgentId ? { acpAgentId: harness.acpAgentId } : {}),
+        }
+      }),
     events: (id: string, afterSequence = 0) => request<{ events: TimelineEvent[] }>('GET', `/v1/chat/sessions/${enc(id)}/events`, { query: { afterSequence } }),
     timelineUrl: (id: string, afterSequence = 0) => apiUrl(`/v1/chat/sessions/${enc(id)}/timeline`, { afterSequence })
   },
@@ -183,6 +204,11 @@ export const api = {
     remove: (id: string) => request<unknown>('DELETE', `/v1/provider-connections/${enc(id)}`),
     settings: () => request<RunAgentSettings>('GET', '/v1/run-agent/settings'),
     updateSettings: (providerConnectionId: string) => request<RunAgentSettings>('PUT', '/v1/run-agent/settings', { body: { providerConnectionId } }),
+    updateHarnixSettings: (body: { providerConnectionId?: string; harnixSettings?: HarnixSettings }) =>
+      request<RunAgentSettings>('PUT', '/v1/run-agent/settings', { body }),
+    harnessDescriptors: () => request<{ descriptors: HarnessDescriptor[] }>('GET', '/v1/harness/descriptors'),
+    checkHarness: (body: { kind: HarnessKind; harnixSettings?: HarnixSettings; providerConnectionId?: string; modelId?: string; acpAgentId?: string }) =>
+      request<HarnessHealthCheckResult>('POST', '/v1/harness/check', { body }),
     catalogStatus: () => request<CatalogStatus>('GET', '/v1/provider-catalog/status'),
     catalogProviders: (query: { q?: string; limit?: number; cursor?: string } = {}) => request<CatalogProviderPage>('GET', '/v1/provider-catalog/providers', { query }),
     catalogModels: (query: { providerId?: string; q?: string; status?: string; limit?: number; cursor?: string } = {}) => request<CatalogModelPage>('GET', '/v1/provider-catalog/models', { query }),

@@ -9,7 +9,118 @@ export interface ArtifactReference { artifactId: string; name: string; mediaType
 export type MessagePart = { kind: 'text'; text: string } | { kind: 'artifact'; artifact: ArtifactReference };
 export interface ChatError { code: string; message: string; retryable: boolean }
 export type ChatRunStatus = 'active' | 'paused' | 'succeeded' | 'failed';
-export interface Session { schemaVersion: '1'; sessionId: string; status: 'open' | 'closed'; title?: string; archivedAt?: string; createdAt: string; updatedAt: string }
+export type HarnessKind = 'native' | 'pi' | 'acp';
+export type HarnessPermissionMode = 'allow_all' | 'readonly' | 'deny_all';
+
+export interface NativeHarnessSettings {
+  providerInstanceId?: string;
+  model?: string;
+  temperature?: number;
+  maxTokens?: number;
+  reasoningEffort?: 'low' | 'medium' | 'high';
+  thinkingBudgetTokens?: number;
+  maxTurns: number;
+  maxToolCalls: number;
+  maxToolCallsPerTurn: number;
+  timeoutMs: number;
+  includeUsage: boolean;
+  permissionMode: HarnessPermissionMode;
+}
+
+export interface PiHarnessSettings {
+  providerInstanceId?: string;
+  model?: string;
+  reasoning: boolean;
+  reasoningEffort?: 'low' | 'medium' | 'high';
+  thinkingBudgetTokens?: number;
+  contextWindow: number;
+  maxTokens: number;
+  maxTurns: number;
+  maxToolCalls: number;
+  maxToolCallsPerTurn: number;
+  timeoutMs: number;
+  permissionMode: HarnessPermissionMode;
+}
+
+export interface AcpAgentPermissionSettings {
+  mode: 'auto' | 'ask';
+  allowRead: boolean;
+  allowSearch: boolean;
+  allowFetch: boolean;
+  allowWrite: boolean;
+  allowExecute: boolean;
+}
+
+export interface AcpAgentEntry {
+  id: string;
+  name: string;
+  enabled: boolean;
+  command: string;
+  args: string[];
+  envPassthrough: string[];
+  envOverrides?: Record<string, string>;
+  cwdPolicy: 'workspace' | 'session';
+  initTimeoutMs: number;
+  promptTimeoutMs: number;
+  idleTimeoutMs: number;
+  permission: AcpAgentPermissionSettings;
+}
+
+export interface AcpHarnessSettings {
+  defaultAgentId: string;
+  maxConcurrentSessions: number;
+  defaults: {
+    readonlyOnly: boolean;
+    onUnavailable: 'error';
+  };
+  agents: Record<string, AcpAgentEntry>;
+}
+
+export interface HarnixSettings {
+  version: 1;
+  defaultKind: HarnessKind;
+  native: NativeHarnessSettings;
+  pi: PiHarnessSettings;
+  acp: AcpHarnessSettings;
+}
+
+export interface RedactedEnvVar {
+  name: string;
+  present: boolean;
+}
+
+export interface RedactedAcpAgentEntry extends Omit<AcpAgentEntry, 'envPassthrough'> {
+  envPassthrough: RedactedEnvVar[];
+}
+
+export interface HarnessDescriptor {
+  id: HarnessKind;
+  name: string;
+  summary: string;
+  requiresProvider: boolean;
+  capabilities: string[];
+}
+
+export interface HarnessHealthCheckDetail {
+  id: string;
+  name: string;
+  status: 'ok' | 'error' | 'disabled';
+  code?: string;
+  message: string;
+  agentName?: string;
+  agentVersion?: string;
+  protocolVersion?: number;
+}
+
+export interface HarnessHealthCheckResult {
+  kind: HarnessKind;
+  ok: boolean;
+  status: 'ok' | 'error' | 'disabled';
+  message: string;
+  details?: HarnessHealthCheckDetail[];
+}
+
+export interface Session { schemaVersion: '1'; sessionId: string; status: 'open' | 'closed'; title?: string; harnessKind?: HarnessKind; acpAgentId?: string; archivedAt?: string; createdAt: string; updatedAt: string }
 export interface SessionListItem extends Session { preview?: string; lastMessageRole?: 'user' | 'assistant'; lastMessageAt?: string; retentionEligibleAt?: string }
 export interface SessionList { schemaVersion: '1'; items: SessionListItem[]; nextCursor?: string | null }
 export interface Message { schemaVersion: '1'; messageId: string; sessionId: string; turn: number; role: 'user' | 'assistant'; parts: MessagePart[]; createdAt: string }
@@ -136,7 +247,7 @@ export interface CatalogProviderItem { providerId: string; name: string; api?: s
 export interface CatalogProviderPage { schemaVersion: '1'; snapshotId: string; activeSince: string; stale: boolean; items: CatalogProviderItem[]; nextCursor?: string }
 export interface CatalogModelItem { modelId: string; providerId: string; name: string; status: 'active' | 'deprecated' | 'legacy'; capabilities: string[]; releaseDate?: string; providerApi?: string; modelApi?: string; effectiveBaseUrl?: string }
 export interface CatalogModelPage { schemaVersion: '1'; snapshotId: string; activeSince: string; stale: boolean; items: CatalogModelItem[]; nextCursor?: string }
-export interface RunAgentSettings { schemaVersion: string; unset: boolean; providerConnectionId?: string; updatedAt?: string; updatedBy?: string; providers: { id: string; name: string; available: boolean; modelId?: string; models?: string[] }[] }
+export interface RunAgentSettings { schemaVersion: string; unset: boolean; providerConnectionId?: string; harnixSettings?: HarnixSettings; acpAgentsStatus?: RedactedAcpAgentEntry[]; updatedAt?: string; updatedBy?: string; providers: { id: string; name: string; available: boolean; modelId?: string; models?: string[] }[] }
 export interface CatalogStatus { source: string; availability: string; snapshotId?: string; activeSince?: string; providerCount?: number; modelCount?: number; lastCheckedAt?: string; lastSuccessAt?: string; nextSyncAt?: string; projection?: string; [key: string]: unknown }
 export interface NetProbeRule { id: string; pattern: string; ports: number[]; enabled: boolean; description?: string; createdAt: string; updatedAt: string; updatedBy?: string }
 export interface NetProbeRuleWrite { pattern: string; ports?: number[]; enabled?: boolean; description?: string }

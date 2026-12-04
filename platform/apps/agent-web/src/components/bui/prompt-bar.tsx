@@ -30,9 +30,9 @@ function Menu({ items, footer, active, onPick }: { items: PromptMenuItem[]; foot
   );
 }
 
-export function PromptBar({ value, onChange, onSubmit, placeholder, models, model, onModel, sources = [], commands = [], busy, status, className }: {
+export function PromptBar({ value, onChange, onSubmit, placeholder, models, model, onModel, sources = [], commands = [], busy, status, leadingTools, hideModelPicker, className }: {
   value: string; onChange: (v: string) => void; onSubmit: () => void; placeholder?: string | undefined; models: PromptModel[]; model: string; onModel: (id: string) => void;
-  sources?: PromptMenuItem[]; commands?: PromptMenuItem[]; busy?: boolean; status?: ReactNode; className?: string;
+  sources?: PromptMenuItem[]; commands?: PromptMenuItem[]; busy?: boolean; status?: ReactNode; leadingTools?: ReactNode; hideModelPicker?: boolean; className?: string;
 }) {
   const t = useT();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -76,13 +76,16 @@ export function PromptBar({ value, onChange, onSubmit, placeholder, models, mode
           <button type="button" title={t('promptBar.reference')} onClick={(e) => { e.stopPropagation(); onChange(`${value}${value && !value.endsWith(' ') ? ' ' : ''}@`); ref.current?.focus(); }} className="flex size-8 shrink-0 items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-hover hover:text-ink">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
           </button>
+          {leadingTools}
           <span className="flex-1" />
           {status}
-          <button type="button" onClick={(e) => { e.stopPropagation(); setModelOpen((o) => !o); }} className="flex h-8 max-w-[min(360px,55vw)] items-center gap-1 rounded-full px-2.5 text-[13px] text-ink-2 transition-colors hover:bg-hover hover:text-ink" title={current ? `${t('promptBar.model')}: ${current.label}` : t('promptBar.model')}>
-            <span className="truncate">{current?.menuLabel ?? current?.label ?? t('promptBar.serverDefault')}</span>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
-          </button>
-          {modelOpen ? (
+          {!hideModelPicker ? (
+            <button type="button" onClick={(e) => { e.stopPropagation(); setModelOpen((o) => !o); }} className="flex h-8 max-w-[min(360px,55vw)] items-center gap-1 rounded-full px-2.5 text-[13px] text-ink-2 transition-colors hover:bg-hover hover:text-ink" title={current ? `${t('promptBar.model')}: ${current.label}` : t('promptBar.model')}>
+              <span className="truncate">{current?.menuLabel ?? current?.label ?? t('promptBar.serverDefault')}</span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
+            </button>
+          ) : null}
+          {!hideModelPicker && modelOpen ? (
             <>
               <div className="fixed inset-0 z-20" onClick={(e) => { e.stopPropagation(); setModelOpen(false); }} />
               <div className="absolute bottom-[calc(100%+10px)] right-8 z-30 w-72 rounded-[12px] bg-surface p-1 shadow-overlay" style={{ animation: 'pop-in 160ms cubic-bezier(0.23,1,0.32,1) both', transformOrigin: 'bottom right' }}>

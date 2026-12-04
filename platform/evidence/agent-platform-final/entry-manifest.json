@@ -4,7 +4,7 @@
   "status": "BLOCKED",
   "decision": "NO-GO",
   "canonicalContractMajor": 1,
-  "sourceRevision": "c558cfb28ac71ee294845cdffdbab6c92ba00b4d",
+  "sourceRevision": "36f804c7678641ce0579e6d59093db9e633f90e6",
   "sourceDigest": "sha256:97db272d674472f7ed1fe99cb23af00c5cc8bf3c7ffecc68991385cc7ec29cc9",
   "toolDigest": "sha256:a42caf4a54bbbe27aa45b6efbc6356c5e299b19763e728b6cdb7201b02ebbe36",
   "compatibilityWindow": {
@@ -64,6 +64,6 @@
     "12.5"
   ],
   "promotionToken": null,
-  "generatedAt": "2026-12-04T09:38:59.542Z",
-  "contentDigest": "sha256:815feeaf4b340875472e83ea4cc3d3107fd1afff1a00816d4e0af3d1069278b6"
+  "generatedAt": "2026-12-04T09:55:04.796Z",
+  "contentDigest": "sha256:e755d6f02af380865d3b5c2327a6319083779b94951db504cce6c34d36c592f3"
 }
