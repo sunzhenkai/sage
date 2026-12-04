@@ -11,7 +11,12 @@ import {
   type TaskPackageRunIndexFilter, type TaskProjection, type TaskProjectionEvent,
   type TaskRunOutputRecord,
   type TaskProjectionView, type ProjectionRepairAudit, type ReconciliationCandidate, type TaskRoutingRecord,
-  type TaskStorePort, type TaskReconciliationStore, type TaskLifecyclePath, type TaskStartClaim
+  type TaskStorePort, type TaskReconciliationStore, type TaskLifecyclePath, type TaskStartClaim,
+  type VaultSecretRecord, type VaultSecretSealed, type VaultSecretStore, type VaultSecretWrite,
+  type RuntimeProfileRecord, type RuntimeProfileStore, type RuntimeProfileWrite, type TaskRuntimeEnvInput,
+  type AppRuntimeBindingRecord, type AppRuntimeBindingStore, type AppRuntimeBindingWrite,
+  type ScheduleRuntimeBindingRecord, type ScheduleRuntimeBindingStore, type ScheduleRuntimeBindingWrite,
+  type StandaloneTaskInputRecord, type StandaloneTaskInputStore, type ResolvedRuntimeEnvSnapshot
 } from '@sage/task-domain';
 
 export class TaskStoreError extends Error {
@@ -147,7 +152,8 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       new URL('../../task-domain/migrations/011_artifact_role.sql', import.meta.url),
       new URL('../../task-domain/migrations/012_ssh_targets.sql', import.meta.url),
       new URL('../../task-domain/migrations/013_net_probe_rules.sql', import.meta.url),
-      new URL('../../task-domain/migrations/014_harnix_settings.sql', import.meta.url)
+      new URL('../../task-domain/migrations/014_harnix_settings.sql', import.meta.url),
+      new URL('../../task-domain/migrations/015_runtime_vault_and_profiles.sql', import.meta.url)
     ];
     const migrations = (await Promise.all(migrationUrls.map((url) => readFile(url, 'utf8'))))
       .map((sql) => sql.replace(/^\s*BEGIN;\s*/, '').replace(/\s*COMMIT;\s*$/, '').trim());
@@ -1156,6 +1162,377 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       WHERE tenant_id=$1 AND id=$2 RETURNING id`, [tenantId, id]);
     return deleted.rowCount === 1;
   }
+
+  async listVaultSecrets(tenantId: string): Promise<readonly VaultSecretRecord[]> {
+    if (typeof tenantId !== 'string') throw new TaskStoreError('listVaultSecrets.invalid');
+    const result = await this.#query<{
+      tenant_id: string; name: string; description: string | null; tags: string[] | null;
+      created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+      secret_present: boolean; key_version: number | null;
+    }>('listVaultSecrets', `SELECT
+      s.tenant_id, s.name, s.description, s.tags, s.created_at, s.updated_at, s.updated_by,
+      (v.name IS NOT NULL) AS secret_present, v.key_version
+      FROM vault_secrets s
+      LEFT JOIN vault_secret_values v ON v.tenant_id = s.tenant_id AND v.name = s.name
+      WHERE s.tenant_id=$1 ORDER BY s.name`, [tenantId]);
+    return result.rows.map((row) => ({
+      tenantId: row.tenant_id,
+      name: row.name,
+      ...(row.description === null ? {} : { description: row.description }),
+      tags: row.tags ?? [],
+      secretPresent: row.secret_present,
+      ...(row.key_version === null ? {} : { keyVersion: row.key_version }),
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.updated_at),
+      ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    }));
+  }
+
+  async getVaultSecret(tenantId: string, name: string): Promise<VaultSecretRecord | undefined> {
+    if (typeof tenantId !== 'string' || typeof name !== 'string') throw new TaskStoreError('getVaultSecret.invalid');
+    const result = await this.#query<{
+      tenant_id: string; name: string; description: string | null; tags: string[] | null;
+      created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+      secret_present: boolean; key_version: number | null;
+    }>('getVaultSecret', `SELECT
+      s.tenant_id, s.name, s.description, s.tags, s.created_at, s.updated_at, s.updated_by,
+      (v.name IS NOT NULL) AS secret_present, v.key_version
+      FROM vault_secrets s
+      LEFT JOIN vault_secret_values v ON v.tenant_id = s.tenant_id AND v.name = s.name
+      WHERE s.tenant_id=$1 AND s.name=$2`, [tenantId, name]);
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    return {
+      tenantId: row.tenant_id,
+      name: row.name,
+      ...(row.description === null ? {} : { description: row.description }),
+      tags: row.tags ?? [],
+      secretPresent: row.secret_present,
+      ...(row.key_version === null ? {} : { keyVersion: row.key_version }),
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.updated_at),
+      ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    };
+  }
+
+  async upsertVaultSecret(tenantId: string, name: string, write: VaultSecretWrite, nowIso: string): Promise<VaultSecretRecord> {
+    if (typeof tenantId !== 'string' || typeof name !== 'string' || name.length === 0 || typeof nowIso !== 'string' || write === null || typeof write !== 'object') {
+      throw new TaskStoreError('upsertVaultSecret.invalid');
+    }
+    const client = await this.#pool.connect();
+    try {
+      await client.query('BEGIN');
+      const upserted = await client.query<{
+        tenant_id: string; name: string; description: string | null; tags: string[] | null;
+        created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+      }>(`INSERT INTO vault_secrets
+        (tenant_id, name, description, tags, created_at, updated_at, updated_by)
+        VALUES ($1,$2,$3,$4,$5,$5,$6)
+        ON CONFLICT (tenant_id, name) DO UPDATE SET
+          description=EXCLUDED.description,
+          tags=EXCLUDED.tags,
+          updated_at=EXCLUDED.updated_at,
+          updated_by=EXCLUDED.updated_by
+        RETURNING tenant_id, name, description, tags, created_at, updated_at, updated_by`,
+      [tenantId, name, write.description ?? null, [...(write.tags ?? [])], iso(nowIso), write.updatedBy ?? null]);
+      let secretPresent = false;
+      let keyVersion: number | undefined;
+      if (write.secret !== undefined) {
+        await client.query(`INSERT INTO vault_secret_values (tenant_id, name, ciphertext, key_version, updated_at)
+          VALUES ($1,$2,$3,$4,$5) ON CONFLICT (tenant_id, name) DO UPDATE SET
+          ciphertext=EXCLUDED.ciphertext, key_version=EXCLUDED.key_version, updated_at=EXCLUDED.updated_at`,
+        [tenantId, name, write.secret.ciphertext, write.secret.keyVersion, iso(write.secret.updatedAt)]);
+        secretPresent = true;
+        keyVersion = write.secret.keyVersion;
+      } else {
+        const existing = await client.query<{ key_version: number }>(
+          'SELECT key_version FROM vault_secret_values WHERE tenant_id=$1 AND name=$2', [tenantId, name]
+        );
+        if (existing.rows[0] !== undefined) {
+          secretPresent = true;
+          keyVersion = existing.rows[0].key_version;
+        }
+      }
+      await client.query('COMMIT');
+      const row = upserted.rows[0]!;
+      return {
+        tenantId: row.tenant_id,
+        name: row.name,
+        ...(row.description === null ? {} : { description: row.description }),
+        tags: row.tags ?? [],
+        secretPresent,
+        ...(keyVersion === undefined ? {} : { keyVersion }),
+        createdAt: iso(row.created_at),
+        updatedAt: iso(row.updated_at),
+        ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+      };
+    } catch (cause) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw new TaskStoreError('upsertVaultSecret', { cause });
+    } finally {
+      client.release();
+    }
+  }
+
+  async getVaultSecretValue(tenantId: string, name: string): Promise<VaultSecretSealed | undefined> {
+    if (typeof tenantId !== 'string' || typeof name !== 'string') throw new TaskStoreError('getVaultSecretValue.invalid');
+    const result = await this.#query<ProviderCredentialRow>('getVaultSecretValue', `SELECT
+      ciphertext, key_version, updated_at FROM vault_secret_values WHERE tenant_id=$1 AND name=$2`, [tenantId, name]);
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    return { ciphertext: row.ciphertext, keyVersion: row.key_version, updatedAt: iso(row.updated_at) };
+  }
+
+  async deleteVaultSecret(tenantId: string, name: string): Promise<boolean> {
+    if (typeof tenantId !== 'string' || typeof name !== 'string') throw new TaskStoreError('deleteVaultSecret.invalid');
+    const deleted = await this.#query('deleteVaultSecret', `DELETE FROM vault_secrets
+      WHERE tenant_id=$1 AND name=$2 RETURNING name`, [tenantId, name]);
+    return deleted.rowCount === 1;
+  }
+
+  #runtimeProfileOf(row: {
+    tenant_id: string; id: string; name: string; description: string | null; config: unknown;
+    is_default: boolean; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+  }): RuntimeProfileRecord {
+    return {
+      tenantId: row.tenant_id,
+      id: row.id,
+      name: row.name,
+      ...(row.description === null ? {} : { description: row.description }),
+      config: (typeof row.config === 'object' && row.config !== null ? row.config : {}) as TaskRuntimeEnvInput,
+      isDefault: row.is_default,
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.updated_at),
+      ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    };
+  }
+
+  async listRuntimeProfiles(tenantId: string): Promise<readonly RuntimeProfileRecord[]> {
+    if (typeof tenantId !== 'string') throw new TaskStoreError('listRuntimeProfiles.invalid');
+    const result = await this.#query<{
+      tenant_id: string; id: string; name: string; description: string | null; config: unknown;
+      is_default: boolean; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('listRuntimeProfiles', `SELECT
+      tenant_id, id, name, description, config, is_default, created_at, updated_at, updated_by
+      FROM runtime_profiles WHERE tenant_id=$1 ORDER BY is_default DESC, name ASC, id ASC`, [tenantId]);
+    return result.rows.map((row) => this.#runtimeProfileOf(row));
+  }
+
+  async getRuntimeProfile(tenantId: string, id: string): Promise<RuntimeProfileRecord | undefined> {
+    if (typeof tenantId !== 'string' || typeof id !== 'string') throw new TaskStoreError('getRuntimeProfile.invalid');
+    const result = await this.#query<{
+      tenant_id: string; id: string; name: string; description: string | null; config: unknown;
+      is_default: boolean; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('getRuntimeProfile', `SELECT
+      tenant_id, id, name, description, config, is_default, created_at, updated_at, updated_by
+      FROM runtime_profiles WHERE tenant_id=$1 AND id=$2`, [tenantId, id]);
+    return result.rows[0] === undefined ? undefined : this.#runtimeProfileOf(result.rows[0]);
+  }
+
+  async getDefaultRuntimeProfile(tenantId: string): Promise<RuntimeProfileRecord | undefined> {
+    if (typeof tenantId !== 'string') throw new TaskStoreError('getDefaultRuntimeProfile.invalid');
+    const result = await this.#query<{
+      tenant_id: string; id: string; name: string; description: string | null; config: unknown;
+      is_default: boolean; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('getDefaultRuntimeProfile', `SELECT
+      tenant_id, id, name, description, config, is_default, created_at, updated_at, updated_by
+      FROM runtime_profiles WHERE tenant_id=$1 AND is_default=true LIMIT 1`, [tenantId]);
+    return result.rows[0] === undefined ? undefined : this.#runtimeProfileOf(result.rows[0]);
+  }
+
+  async createRuntimeProfile(tenantId: string, id: string, write: RuntimeProfileWrite, nowIso: string): Promise<RuntimeProfileRecord> {
+    if (typeof tenantId !== 'string' || typeof id !== 'string' || id.length === 0 || typeof nowIso !== 'string') {
+      throw new TaskStoreError('createRuntimeProfile.invalid');
+    }
+    const client = await this.#pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (write.isDefault === true) {
+        await client.query('UPDATE runtime_profiles SET is_default=false WHERE tenant_id=$1 AND is_default=true', [tenantId]);
+      }
+      const inserted = await client.query<{
+        tenant_id: string; id: string; name: string; description: string | null; config: unknown;
+        is_default: boolean; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+      }>(`INSERT INTO runtime_profiles
+        (tenant_id, id, name, description, config, is_default, created_at, updated_at, updated_by)
+        VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$7,$8)
+        RETURNING tenant_id, id, name, description, config, is_default, created_at, updated_at, updated_by`,
+      [tenantId, id, write.name, write.description ?? null, json(write.config), write.isDefault ?? false, iso(nowIso), write.updatedBy ?? null]);
+      await client.query('COMMIT');
+      return this.#runtimeProfileOf(inserted.rows[0]!);
+    } catch (cause) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw new TaskStoreError('createRuntimeProfile', { cause });
+    } finally {
+      client.release();
+    }
+  }
+
+  async updateRuntimeProfile(tenantId: string, id: string, write: RuntimeProfileWrite, nowIso: string): Promise<RuntimeProfileRecord | undefined> {
+    if (typeof tenantId !== 'string' || typeof id !== 'string' || id.length === 0 || typeof nowIso !== 'string') {
+      throw new TaskStoreError('updateRuntimeProfile.invalid');
+    }
+    const client = await this.#pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (write.isDefault === true) {
+        await client.query('UPDATE runtime_profiles SET is_default=false WHERE tenant_id=$1 AND is_default=true AND id<>$2', [tenantId, id]);
+      }
+      const updated = await client.query<{
+        tenant_id: string; id: string; name: string; description: string | null; config: unknown;
+        is_default: boolean; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+      }>(`UPDATE runtime_profiles SET
+        name=$3, description=$4, config=$5::jsonb, is_default=COALESCE($6, is_default), updated_at=$7, updated_by=$8
+        WHERE tenant_id=$1 AND id=$2
+        RETURNING tenant_id, id, name, description, config, is_default, created_at, updated_at, updated_by`,
+      [tenantId, id, write.name, write.description ?? null, json(write.config), write.isDefault ?? null, iso(nowIso), write.updatedBy ?? null]);
+      await client.query('COMMIT');
+      return updated.rows[0] === undefined ? undefined : this.#runtimeProfileOf(updated.rows[0]);
+    } catch (cause) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw new TaskStoreError('updateRuntimeProfile', { cause });
+    } finally {
+      client.release();
+    }
+  }
+
+  async deleteRuntimeProfile(tenantId: string, id: string): Promise<boolean> {
+    if (typeof tenantId !== 'string' || typeof id !== 'string') throw new TaskStoreError('deleteRuntimeProfile.invalid');
+    const deleted = await this.#query('deleteRuntimeProfile', `DELETE FROM runtime_profiles
+      WHERE tenant_id=$1 AND id=$2 RETURNING id`, [tenantId, id]);
+    return deleted.rowCount === 1;
+  }
+
+  async getAppRuntimeBinding(tenantId: string, appId: string): Promise<AppRuntimeBindingRecord | undefined> {
+    const result = await this.#query<{
+      tenant_id: string; app_id: string; profile_id: string | null; override: unknown;
+      updated_at: Date | string; updated_by: string | null;
+    }>('getAppRuntimeBinding', `SELECT tenant_id, app_id, profile_id, override, updated_at, updated_by
+      FROM app_runtime_bindings WHERE tenant_id=$1 AND app_id=$2`, [tenantId, appId]);
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    return {
+      tenantId: row.tenant_id,
+      appId: row.app_id,
+      ...(row.profile_id === null ? {} : { profileId: row.profile_id }),
+      override: (typeof row.override === 'object' && row.override !== null ? row.override : {}) as TaskRuntimeEnvInput,
+      updatedAt: iso(row.updated_at),
+      ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    };
+  }
+
+  async upsertAppRuntimeBinding(tenantId: string, appId: string, write: AppRuntimeBindingWrite, nowIso: string): Promise<AppRuntimeBindingRecord> {
+    const result = await this.#query<{
+      tenant_id: string; app_id: string; profile_id: string | null; override: unknown;
+      updated_at: Date | string; updated_by: string | null;
+    }>('upsertAppRuntimeBinding', `INSERT INTO app_runtime_bindings
+      (tenant_id, app_id, profile_id, override, updated_at, updated_by)
+      VALUES ($1,$2,$3,$4::jsonb,$5,$6)
+      ON CONFLICT (tenant_id, app_id) DO UPDATE SET
+        profile_id=EXCLUDED.profile_id, override=EXCLUDED.override, updated_at=EXCLUDED.updated_at, updated_by=EXCLUDED.updated_by
+      RETURNING tenant_id, app_id, profile_id, override, updated_at, updated_by`,
+    [tenantId, appId, write.profileId ?? null, json(write.override), iso(nowIso), write.updatedBy ?? null]);
+    const row = result.rows[0]!;
+    return {
+      tenantId: row.tenant_id,
+      appId: row.app_id,
+      ...(row.profile_id === null ? {} : { profileId: row.profile_id }),
+      override: (typeof row.override === 'object' && row.override !== null ? row.override : {}) as TaskRuntimeEnvInput,
+      updatedAt: iso(row.updated_at),
+      ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    };
+  }
+
+  async deleteAppRuntimeBinding(tenantId: string, appId: string): Promise<boolean> {
+    const deleted = await this.#query('deleteAppRuntimeBinding', `DELETE FROM app_runtime_bindings
+      WHERE tenant_id=$1 AND app_id=$2 RETURNING app_id`, [tenantId, appId]);
+    return deleted.rowCount === 1;
+  }
+
+  async getScheduleRuntimeBinding(tenantId: string, scheduleId: string): Promise<ScheduleRuntimeBindingRecord | undefined> {
+    const result = await this.#query<{
+      tenant_id: string; schedule_id: string; profile_id: string | null; override: unknown;
+      updated_at: Date | string; updated_by: string | null;
+    }>('getScheduleRuntimeBinding', `SELECT tenant_id, schedule_id, profile_id, override, updated_at, updated_by
+      FROM schedule_runtime_bindings WHERE tenant_id=$1 AND schedule_id=$2`, [tenantId, scheduleId]);
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    return {
+      tenantId: row.tenant_id,
+      scheduleId: row.schedule_id,
+      ...(row.profile_id === null ? {} : { profileId: row.profile_id }),
+      override: (typeof row.override === 'object' && row.override !== null ? row.override : {}) as TaskRuntimeEnvInput,
+      updatedAt: iso(row.updated_at),
+      ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    };
+  }
+
+  async upsertScheduleRuntimeBinding(tenantId: string, scheduleId: string, write: ScheduleRuntimeBindingWrite, nowIso: string): Promise<ScheduleRuntimeBindingRecord> {
+    const result = await this.#query<{
+      tenant_id: string; schedule_id: string; profile_id: string | null; override: unknown;
+      updated_at: Date | string; updated_by: string | null;
+    }>('upsertScheduleRuntimeBinding', `INSERT INTO schedule_runtime_bindings
+      (tenant_id, schedule_id, profile_id, override, updated_at, updated_by)
+      VALUES ($1,$2,$3,$4::jsonb,$5,$6)
+      ON CONFLICT (tenant_id, schedule_id) DO UPDATE SET
+        profile_id=EXCLUDED.profile_id, override=EXCLUDED.override, updated_at=EXCLUDED.updated_at, updated_by=EXCLUDED.updated_by
+      RETURNING tenant_id, schedule_id, profile_id, override, updated_at, updated_by`,
+    [tenantId, scheduleId, write.profileId ?? null, json(write.override), iso(nowIso), write.updatedBy ?? null]);
+    const row = result.rows[0]!;
+    return {
+      tenantId: row.tenant_id,
+      scheduleId: row.schedule_id,
+      ...(row.profile_id === null ? {} : { profileId: row.profile_id }),
+      override: (typeof row.override === 'object' && row.override !== null ? row.override : {}) as TaskRuntimeEnvInput,
+      updatedAt: iso(row.updated_at),
+      ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    };
+  }
+
+  async deleteScheduleRuntimeBinding(tenantId: string, scheduleId: string): Promise<boolean> {
+    const deleted = await this.#query('deleteScheduleRuntimeBinding', `DELETE FROM schedule_runtime_bindings
+      WHERE tenant_id=$1 AND schedule_id=$2 RETURNING schedule_id`, [tenantId, scheduleId]);
+    return deleted.rowCount === 1;
+  }
+
+  async writeStandaloneTaskInput(record: StandaloneTaskInputRecord): Promise<{ readonly status: 'stored' | 'existing' }> {
+    const inserted = await this.#query('writeStandaloneTaskInput.insert', `INSERT INTO task_standalone_inputs
+      (tenant_id, task_id, title, prompt, runtime_env, resolved_snapshot, created_at, created_by)
+      VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8)
+      ON CONFLICT (tenant_id, task_id) DO NOTHING RETURNING task_id`,
+    [record.tenantId, record.taskId, record.title, record.prompt,
+      record.runtimeEnv === undefined ? null : json(record.runtimeEnv),
+      json(record.resolvedSnapshot), iso(record.createdAt), record.createdBy ?? null]);
+    return { status: inserted.rowCount === 1 ? 'stored' : 'existing' };
+  }
+
+  async getStandaloneTaskInput(tenantId: string, taskId: string): Promise<StandaloneTaskInputRecord | undefined> {
+    const result = await this.#query<{
+      tenant_id: string; task_id: string; title: string; prompt: string;
+      runtime_env: unknown; resolved_snapshot: unknown; created_at: Date | string; created_by: string | null;
+    }>('getStandaloneTaskInput', `SELECT tenant_id, task_id, title, prompt, runtime_env, resolved_snapshot, created_at, created_by
+      FROM task_standalone_inputs WHERE tenant_id=$1 AND task_id=$2`, [tenantId, taskId]);
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    return {
+      tenantId: row.tenant_id,
+      taskId: row.task_id,
+      title: row.title,
+      prompt: row.prompt,
+      ...(row.runtime_env === null ? {} : { runtimeEnv: row.runtime_env as TaskRuntimeEnvInput }),
+      resolvedSnapshot: row.resolved_snapshot as ResolvedRuntimeEnvSnapshot,
+      createdAt: iso(row.created_at),
+      ...(row.created_by === null ? {} : { createdBy: row.created_by }),
+    };
+  }
 }
 
-export type { SshTargetStore, NetProbeRuleStore };
+export type {
+  SshTargetStore,
+  NetProbeRuleStore,
+  VaultSecretStore,
+  RuntimeProfileStore,
+  AppRuntimeBindingStore,
+  ScheduleRuntimeBindingStore,
+  StandaloneTaskInputStore,
+};

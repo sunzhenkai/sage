@@ -312,3 +312,101 @@ export interface ApiStatsKeyDetailResponse {
   error_routes: { method: string; route_template: string; count: number; error_4xx: number; error_5xx: number }[];
   recent_errors: ApiStatsErrorItem[];
 }
+
+// ---- runtime env: vault & profiles ----
+export interface VaultSecret {
+  name: string;
+  description?: string;
+  tags: string[];
+  secretPresent: boolean;
+  keyVersion?: number;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface VaultSecretWrite {
+  value?: string;
+  description?: string;
+  tags?: string[];
+}
+
+export type RuntimeHarnessKind = 'native' | 'pi' | 'acp';
+export type RuntimePermissionMode = 'readonly' | 'allow_all' | 'deny_all';
+export type RuntimeNotifyLifecycleEvent = 'succeeded' | 'failed' | 'timeout' | 'effect_unknown';
+
+export interface TaskRuntimeEnvInput {
+  profileId?: string;
+  harness?: { kind?: RuntimeHarnessKind; acpAgentId?: string };
+  provider?: { connectionId?: string; modelId?: string };
+  skillSlugs?: string[];
+  mcpServerIds?: string[];
+  vaultSecretNames?: string[];
+  notify?: {
+    channelIds?: string[];
+    onEvents?: RuntimeNotifyLifecycleEvent[];
+    enableAgentTool?: boolean;
+    maxAgentAlerts?: number;
+  };
+  capabilities?: string[];
+  envVars?: Record<string, string>;
+  executionPolicy?: {
+    permissionMode?: RuntimePermissionMode;
+    maxTurns?: number;
+    maxToolCalls?: number;
+    maxTokens?: number;
+    timeoutMs?: number;
+  };
+}
+
+export interface ResolvedRuntimeEnvSnapshot {
+  schemaVersion: 'RuntimeEnvSnapshot.v1';
+  profileId?: string;
+  harness: { kind: RuntimeHarnessKind; acpAgentId?: string };
+  provider: { connectionId?: string; modelId?: string };
+  skillSlugs: string[];
+  mcpServerIds: string[];
+  vaultSecretNames: string[];
+  notify: {
+    channelIds: string[];
+    onEvents: RuntimeNotifyLifecycleEvent[];
+    enableAgentTool: boolean;
+    maxAgentAlerts: number;
+  };
+  capabilities: string[];
+  envVars: Record<string, string>;
+  executionPolicy: {
+    permissionMode?: RuntimePermissionMode;
+    maxTurns?: number;
+    maxToolCalls?: number;
+    maxTokens?: number;
+    timeoutMs?: number;
+  };
+}
+
+export interface RuntimeProfile {
+  id: string;
+  name: string;
+  description?: string;
+  config: TaskRuntimeEnvInput;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface RuntimeProfileWrite {
+  id?: string;
+  name: string;
+  description?: string;
+  config: TaskRuntimeEnvInput;
+  isDefault?: boolean;
+}
+
+export interface RuntimeProfilePreviewResult {
+  snapshot: ResolvedRuntimeEnvSnapshot;
+  availability: {
+    providerAvailable: boolean;
+    missingVaultSecrets: string[];
+  };
+}

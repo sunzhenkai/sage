@@ -10,6 +10,8 @@ import { ScheduleDetailPage, SchedulesPage } from './pages/schedules';
 import { NotFoundPage } from './pages/not-found';
 import { SettingsPage } from './pages/settings';
 import { TaskDetailPage, TasksPage } from './pages/tasks';
+import { RuntimeProfilesPage } from './pages/runtime-profiles';
+import { RuntimeVaultPage } from './pages/runtime-vault';
 
 export function App() {
   return (
@@ -31,6 +33,8 @@ export function App() {
           <Route path="schedules" element={<SchedulesPage />} />
           <Route path="schedules/:scheduleId" element={<ScheduleDetailPage />} />
           <Route path="providers" element={<ProvidersPage />} />
+          <Route path="runtime/profiles" element={<RuntimeProfilesPage />} />
+          <Route path="runtime/vault" element={<RuntimeVaultPage />} />
           <Route path="settings/harness" element={<Navigate to="/providers" replace />} />
           <Route path="settings/models" element={<Navigate to="/providers" replace />} />
           <Route path="settings" element={<SettingsPage />} />

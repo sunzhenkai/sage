@@ -738,3 +738,5 @@ export * from './egress.js';
 export * from './snapshot-egress.js';
 export * from './net-probe.js';
 export * from './ssh-inspect.js';
+export * from './secret-scrubber.js';
+export * from './ssrf-policy.js';

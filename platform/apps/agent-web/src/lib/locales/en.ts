@@ -28,6 +28,7 @@ export const en = {
     groups: {
       workspace: 'Workspace',
       agents: 'Agents',
+      runtime: 'Runtime',
       configure: 'Configure'
     },
     overview: 'Overview',
@@ -36,6 +37,8 @@ export const en = {
     schedules: 'Schedules',
     apps: 'Apps',
     providers: 'Providers',
+    runtimeProfiles: 'Profiles',
+    runtimeVault: 'Vault',
     settings: 'Settings'
   },
   /** Status vocabulary rendered by more than one page (en keeps the raw enum wording). */
@@ -1220,5 +1223,58 @@ export const en = {
   charts: {
     noData: 'No data in this range',
     heatmap: 'Activity heatmap'
+  },
+  runtimeVault: {
+    title: 'Vault',
+    description: 'Write-only encrypted credentials sealed with AES-256-GCM. Referenced by MCP, Notify, and tasks via {{vault:name}}.',
+    createButton: 'New secret',
+    rotateButton: 'Rotate',
+    editTitle: 'Rotate / Update Secret',
+    createTitle: 'Create Vault Secret',
+    nameLabel: 'Secret name',
+    namePlaceholder: 'e.g. github_token',
+    valueLabel: 'Secret value',
+    valuePlaceholderCreate: 'Enter secret value (never readable after save)',
+    valuePlaceholderRotate: 'Leave blank to keep existing sealed secret',
+    descriptionLabel: 'Description',
+    tagsLabel: 'Tags (comma-separated)',
+    emptyTitle: 'No secrets stored',
+    emptyHint: 'Create your first sealed Vault secret to reference in runtime environments.',
+    sealedBadge: 'Sealed v{version}',
+    deleteConfirm: 'Delete Vault secret "{name}"? Any task or channel referencing it will fail closed.'
+  },
+  runtimeProfiles: {
+    title: 'Runtime Profiles',
+    description: 'Reusable harness, provider, tools, and execution policy templates merged into task snapshots.',
+    createButton: 'New profile',
+    editButton: 'Edit',
+    previewButton: 'Resolve preview',
+    createTitle: 'Create Runtime Profile',
+    editTitle: 'Edit Runtime Profile',
+    idLabel: 'Profile ID',
+    idPlaceholder: 'e.g. ops-default',
+    nameLabel: 'Display name',
+    descriptionLabel: 'Description',
+    isDefaultLabel: 'Default profile',
+    defaultBadge: 'Default',
+    harnessLabel: 'Harness',
+    acpAgentLabel: 'ACP Agent ID',
+    providerLabel: 'Provider Connection ID',
+    modelLabel: 'Model ID',
+    skillsLabel: 'Skill slugs (comma-separated)',
+    mcpLabel: 'MCP server IDs (comma-separated)',
+    vaultLabel: 'Vault secrets (comma-separated)',
+    capabilitiesLabel: 'Capabilities (comma-separated)',
+    envVarsLabel: 'Non-sensitive env vars (KEY=VALUE per line)',
+    permissionModeLabel: 'Permission mode',
+    maxTurnsLabel: 'Max turns',
+    maxToolCallsLabel: 'Max tool calls',
+    emptyTitle: 'No runtime profiles',
+    emptyHint: 'Create a reusable Runtime Profile to share harness and environment settings across tasks.',
+    previewTitle: 'Resolved Snapshot Preview',
+    providerAvailable: 'Provider available',
+    providerUnavailable: 'Provider unavailable',
+    missingVault: 'Missing Vault secrets: {names}',
+    deleteConfirm: 'Delete runtime profile "{id}"?'
   }
 } as const;

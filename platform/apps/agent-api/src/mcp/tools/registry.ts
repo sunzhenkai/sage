@@ -11,6 +11,7 @@ import {
   harnessTools,
 } from './provider.js';
 import { netProbeRuleTools, sshTargetTools } from './capabilities.js';
+import { vaultSecretTools, runtimeProfileTools } from './runtime-env.js';
 
 /**
  * 全量 tool registry：1:1 映射 /v1/* 既有端点。
@@ -31,6 +32,8 @@ export const allTools: readonly ToolDef[] = [
   ...harnessTools,
   ...netProbeRuleTools,
   ...sshTargetTools,
+  ...vaultSecretTools,
+  ...runtimeProfileTools,
 ];
 
 /** 判据 10 资源组 → 至少一个 tool 覆盖断言用。 */
@@ -47,6 +50,8 @@ export const REQUIRED_GROUPS = [
   'harness',
   'net_probe_rule',
   'ssh_target',
+  'vault_secret',
+  'runtime_profile',
 ] as const;
 
 /** 被排除端点（SHALL NOT 出现在 tools/list）。 */

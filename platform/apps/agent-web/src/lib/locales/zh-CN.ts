@@ -32,6 +32,7 @@ export const zhCN = {
     groups: {
       workspace: '工作区',
       agents: '智能体',
+      runtime: '运行环境',
       configure: '配置'
     },
     overview: '概览',
@@ -40,6 +41,8 @@ export const zhCN = {
     schedules: '定时任务',
     apps: '应用',
     providers: '供应商',
+    runtimeProfiles: '环境模板',
+    runtimeVault: '凭据库',
     settings: '设置'
   },
   /** Status vocabulary rendered by more than one page (en keeps the raw enum wording). */
@@ -1223,5 +1226,58 @@ export const zhCN = {
   charts: {
     noData: '该范围内没有数据',
     heatmap: '活跃度热力图'
+  },
+  runtimeVault: {
+    title: '凭据库（Vault）',
+    description: '基于 AES-256-GCM 的只写加密凭据库，供 MCP、通知与任务通过 {{vault:name}} 安全引用。',
+    createButton: '新建凭据',
+    rotateButton: '轮换 / 编辑',
+    editTitle: '轮换 / 更新凭据',
+    createTitle: '新建 Vault 凭据',
+    nameLabel: '凭据名称',
+    namePlaceholder: '例如 github_token',
+    valueLabel: '凭据值',
+    valuePlaceholderCreate: '输入凭据明文（保存后永不回显）',
+    valuePlaceholderRotate: '留空则保留现有加密凭据',
+    descriptionLabel: '说明',
+    tagsLabel: '标签（逗号分隔）',
+    emptyTitle: '暂无 Vault 凭据',
+    emptyHint: '新建加密凭据后可在 MCP、Notify 与任务运行环境中安全引用。',
+    sealedBadge: '已加密 v{version}',
+    deleteConfirm: '确认删除 Vault 凭据“{name}”？引用该凭据的任务或通知渠道将拒绝执行。'
+  },
+  runtimeProfiles: {
+    title: '运行环境模板（Profiles）',
+    description: '可复用的 Harness、模型供应商、工具集与执行策略模板，准入时合并冻结为任务快照。',
+    createButton: '新建模板',
+    editButton: '编辑',
+    previewButton: '解析预览',
+    createTitle: '新建运行环境模板',
+    editTitle: '编辑运行环境模板',
+    idLabel: '模板 ID',
+    idPlaceholder: '例如 ops-default',
+    nameLabel: '显示名称',
+    descriptionLabel: '说明',
+    isDefaultLabel: '设为默认模板',
+    defaultBadge: '默认',
+    harnessLabel: 'Harness 类型',
+    acpAgentLabel: 'ACP Agent ID',
+    providerLabel: '供应商连接 ID',
+    modelLabel: '模型 ID',
+    skillsLabel: 'Skill 列表（逗号分隔）',
+    mcpLabel: 'MCP 服务 ID（逗号分隔）',
+    vaultLabel: '授权 Vault 凭据（逗号分隔）',
+    capabilitiesLabel: '内置 Capabilities（逗号分隔）',
+    envVarsLabel: '非敏感环境变量（每行 KEY=VALUE）',
+    permissionModeLabel: '权限模式',
+    maxTurnsLabel: '最大轮次',
+    maxToolCallsLabel: '最大工具调用',
+    emptyTitle: '暂无运行环境模板',
+    emptyHint: '创建可复用模板，在 App、定时任务与一次性任务间共享运行时配置。',
+    previewTitle: '合并快照预览',
+    providerAvailable: '供应商可用',
+    providerUnavailable: '供应商不可用',
+    missingVault: '缺失 Vault 凭据：{names}',
+    deleteConfirm: '确认删除运行环境模板“{id}”？'
   }
 } satisfies DictionaryShape<typeof en>;

@@ -609,3 +609,5 @@ export function decideTaskLifecycleAdmission(
     ? { lifecyclePath: 'DURABLE_COORDINATOR_V2', reason: 'v2_enabled_new_task' }
     : { lifecyclePath: 'LEGACY_TEMPORAL_TASK', reason: 'legacy_enabled_new_task' };
 }
+
+export * from './runtime-env.js';

@@ -8,10 +8,11 @@ import type {
   NetProbeRule, NetProbeRuleWrite,
   PackageRunResult, ProviderConnection,
   ProviderConnectionCheck, ProviderConnectionCheckResult, ProviderConnectionModelsQuery, ProviderConnectionModelsResult, ProviderConnectionWrite, RunAgentSettings,
-  RunLogPage, ScheduleDefinition, ScheduleSnapshot, ScheduleTriggerEvent, Session, SessionDetail, SessionList,
+  RunLogPage, RuntimeProfile, RuntimeProfilePreviewResult, RuntimeProfileWrite, ScheduleDefinition, ScheduleSnapshot, ScheduleTriggerEvent, Session, SessionDetail, SessionList,
   SshTarget, SshTargetWrite,
   TaskArtifact, TaskArtifactList, TaskEvent,
-  TaskStatus, TaskView, TimelineEvent
+  TaskStatus, TaskView, TimelineEvent,
+  VaultSecret, VaultSecretWrite
 } from './types';
 
 /** Chat provider reference: `modelId` only when a specific model of the connection was picked. */
@@ -234,5 +235,20 @@ export const api = {
     apiKeys: (query: ApiStatsQuery = {}) => request<ApiStatsKeysResponse>('GET', '/v1/api-stats/api-keys', { query: query as Query }),
     apiKeyDetail: (keyId: string, query: ApiStatsQuery = {}) =>
       request<ApiStatsKeyDetailResponse>('GET', `/v1/api-stats/api-keys/${enc(keyId)}`, { query: query as Query })
+  },
+
+  vault: {
+    list: () => request<{ items: VaultSecret[] }>('GET', '/v1/vault/secrets'),
+    upsert: (name: string, body: VaultSecretWrite) => request<VaultSecret>('PUT', `/v1/vault/secrets/${enc(name)}`, { body }),
+    remove: (name: string) => request<{ deleted: boolean; name: string }>('DELETE', `/v1/vault/secrets/${enc(name)}`)
+  },
+
+  runtimeProfiles: {
+    list: () => request<{ items: RuntimeProfile[] }>('GET', '/v1/runtime-profiles'),
+    create: (body: RuntimeProfileWrite & { id: string }) => request<RuntimeProfile>('POST', '/v1/runtime-profiles', { body }),
+    update: (id: string, body: RuntimeProfileWrite) => request<RuntimeProfile>('PUT', `/v1/runtime-profiles/${enc(id)}`, { body }),
+    remove: (id: string) => request<{ deleted: boolean; id: string }>('DELETE', `/v1/runtime-profiles/${enc(id)}`),
+    preview: (id: string, override?: Record<string, unknown>) =>
+      request<RuntimeProfilePreviewResult>('POST', `/v1/runtime-profiles/${enc(id)}/resolve-preview`, { body: override ? { override } : {} })
   }
 };

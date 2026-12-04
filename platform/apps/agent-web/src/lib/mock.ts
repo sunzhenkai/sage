@@ -418,6 +418,8 @@ function mockRead(path: string, query: MockQuery): unknown {
   if (p === '/v1/api-stats/errors') return { items: mockApiStatsErrors() };
   if (p === '/v1/api-stats/api-keys') return mockApiStatsKeys();
   r = m(/^\/v1\/api-stats\/api-keys\/([^/]+)$/); if (r) return mockApiStatsKeyDetail(decodeURIComponent(r[1]!));
+  if (p === '/v1/vault/secrets') return { items: [{ name: 'demo_webhook_token', description: 'Demo webhook secret', tags: ['notify'], secretPresent: true, keyVersion: 0, createdAt: iso(NOW - 3 * DAY), updatedAt: iso(NOW - DAY) }] };
+  if (p === '/v1/runtime-profiles') return { items: [{ id: 'ops-default', name: 'Ops Default', description: 'Standard ops profile', isDefault: true, config: { harness: { kind: 'native' }, executionPolicy: { permissionMode: 'readonly', maxTurns: 8 } }, createdAt: iso(NOW - 2 * DAY), updatedAt: iso(NOW - DAY) }] };
   if (p === '/v1/provider-connections') return { schemaVersion: 'ProviderConnections.v1', connections: providers };
   if (p === '/v1/run-agent/settings') return {
     schemaVersion: 'RunAgentSettings.v2',

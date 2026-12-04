@@ -38,6 +38,8 @@ import { registerRunAgentSettingsRoutes } from './run-agent-settings-api.js';
 import { registerMcpRoutes } from './mcp/index.js';
 import { bootstrapDeploymentEnvProviderConnection, registerProviderConnectionRoutes } from './provider-connections-api.js';
 import { registerSshTargetsRoutes } from './ssh-targets-api.js';
+import { registerVaultSecretsRoutes } from './vault-secrets-api.js';
+import { registerRuntimeProfilesRoutes } from './runtime-profiles-api.js';
 import { registerNetProbeRulesRoutes } from './net-probe-rules-api.js';
 import { createRunOutputArtifactResolver } from './run-output-resolver.js';
 import { ApiStatsCollector } from './api-stats/collector.js';
@@ -394,6 +396,8 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
     registerProviderConnectionRoutes(app, { tenantId: config.tenantId, store: tasks, secretBackend, authenticator });
     registerSshTargetsRoutes(app, { tenantId: config.tenantId, store: tasks, secretBackend, authenticator });
     registerNetProbeRulesRoutes(app, { tenantId: config.tenantId, store: tasks, authenticator });
+    registerVaultSecretsRoutes(app, { tenantId: config.tenantId, store: tasks, secretBackend, authenticator });
+    registerRuntimeProfilesRoutes(app, { tenantId: config.tenantId, store: tasks, settingsStore: tasks, providerConnections: tasks, vaultSecrets: tasks, authenticator });
     registerProviderCatalogRoutes(app, { service: catalogService, store: catalog, manager: catalogManager, authenticator });
     registerMcpRoutes(app, { serviceToken });
     const apiStatsCollector = new ApiStatsCollector({

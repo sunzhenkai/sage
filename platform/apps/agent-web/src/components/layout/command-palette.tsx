@@ -35,12 +35,16 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             <Command.List className="max-h-[380px] overflow-y-auto p-1.5">
               <Command.Empty className="py-10 text-center text-xs text-muted">{t('commandPalette.empty')}</Command.Empty>
               <Command.Group heading={t('commandPalette.groups.navigation')} className={group}>
-                {navItems.map(({ to, labelKey, icon: Icon, shortcut }) => (
-                  <Command.Item key={to} value={`go ${t(labelKey)}`} onSelect={() => go(() => navigate(to))} className={item}>
-                    <Icon strokeWidth={1.75} />{t('commandPalette.goTo', { page: t(labelKey) })}
-                    <span className="ml-auto flex gap-0.5">{shortcut.split(' ').map((k) => <Kbd key={k}>{k}</Kbd>)}</span>
-                  </Command.Item>
-                ))}
+                {navItems.map((entry) => {
+                  const { to, labelKey, icon: Icon } = entry;
+                  const shortcut = 'shortcut' in entry ? entry.shortcut : undefined;
+                  return (
+                    <Command.Item key={to} value={`go ${t(labelKey)}`} onSelect={() => go(() => navigate(to))} className={item}>
+                      <Icon strokeWidth={1.75} />{t('commandPalette.goTo', { page: t(labelKey) })}
+                      {shortcut ? <span className="ml-auto flex gap-0.5">{shortcut.split(' ').map((k) => <Kbd key={k}>{k}</Kbd>)}</span> : null}
+                    </Command.Item>
+                  );
+                })}
               </Command.Group>
               <Command.Group heading={t('commandPalette.groups.actions')} className={group}>
                 <Command.Item value="new chat session" onSelect={() => go(() => navigate('/chat?new=1'))} className={item}><Plus strokeWidth={1.75} />{t('commandPalette.newChat')}</Command.Item>
