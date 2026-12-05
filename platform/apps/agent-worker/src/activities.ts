@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -35,16 +36,20 @@ import {
   type TaskCommitStore, type TaskInputRef, type TaskProjection, type TaskProjectionStore, type ProviderConnectionStore, type RunAgentSettingsStore, type TaskRunOutputStore,
   type TaskPackageInputRecord, type StandaloneTaskInputStore, type VaultSecretStore, type ResolvedRuntimeEnvSnapshot,
   type RuntimeSkillStore, type RuntimeSkillRecord, validateSkillAssetPath,
-  type McpServerStore, resolveVaultTemplates, RuntimeEnvValidationError
+  type McpServerStore, resolveVaultTemplates, RuntimeEnvValidationError,
+  type NotificationStore, type NotificationSeverity, type RuntimeNotifyLifecycleEvent
 } from '@sage/task-domain';
 import {
   LOCAL_EGRESS_ALLOWLIST_ENV,
   SecretScrubber,
   connectOutboundMcpServer,
+  createNotifySendTool,
   createSkillReadTool,
   formatAcpMcpServerEntry,
   formatAcpSkillCatalogPrompt,
   formatSkillCatalogPrompt,
+  sendNotification,
+  type NotificationAdapterChannel,
   type OutboundDeploymentMode,
   type OutboundMcpServerConfig,
   type RuntimeToolBinding,
@@ -117,7 +122,9 @@ export interface AgentTaskActivityOptions {
   readonly vaultSecrets?: Pick<VaultSecretStore, 'getVaultSecretValue'>;
   readonly runtimeSkills?: Pick<RuntimeSkillStore, 'getRuntimeSkill'>;
   readonly mcpServers?: Pick<McpServerStore, 'getMcpServer'>;
+  readonly notifications?: Pick<NotificationStore, 'getNotificationChannel' | 'appendNotificationDelivery'>;
   readonly connectMcpServer?: typeof connectOutboundMcpServer;
+  readonly sendNotificationImpl?: typeof sendNotification;
   readonly deploymentMode?: OutboundDeploymentMode;
   readonly localAllowlist?: string;
   readonly leaseMs?: number;
@@ -344,6 +351,15 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
         : undefined;
       const scrubber = new SecretScrubber();
       const mcpClosers: Array<() => Promise<void>> = [];
+      const resolvedNotifyChannels: NotificationAdapterChannel[] = [];
+      let terminalNotifyEvent:
+        | { readonly event: RuntimeNotifyLifecycleEvent; readonly severity: NotificationSeverity; readonly title: string; readonly message: string }
+        | undefined;
+      const rawNotifyAllowlist = options.localAllowlist ?? process.env[LOCAL_EGRESS_ALLOWLIST_ENV];
+      const notifyUrlPolicy = {
+        deploymentMode: options.deploymentMode ?? ('local' as OutboundDeploymentMode),
+        ...(rawNotifyAllowlist === undefined ? {} : { localAllowlist: rawNotifyAllowlist }),
+      };
       const cancelExecution = (): void => execution?.cancel();
       signal.addEventListener('abort', cancelExecution, { once: true });
       const heartbeatTimer = setInterval(() => {
@@ -489,6 +505,58 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
               mcpClosers.push(conn.close);
               extraTools.push(...conn.bindings);
             }
+          }
+        }
+
+        // 解析 Notify 渠道并在需要时注入频控 notify_send 工具（native/pi）
+        if (runtimeSnapshot && runtimeSnapshot.notify.channelIds.length > 0 && options.notifications !== undefined) {
+          const lookupNotifySecret = async (name: string): Promise<string | undefined> => {
+            if (!options.vaultSecrets || !options.secretBackend) return undefined;
+            const sealed = await options.vaultSecrets.getVaultSecretValue(input.tenantId, name);
+            if (!sealed) return undefined;
+            return options.secretBackend.open({ ciphertext: sealed.ciphertext, keyVersion: sealed.keyVersion });
+          };
+          for (const channelId of runtimeSnapshot.notify.channelIds) {
+            const channel = await options.notifications.getNotificationChannel(input.tenantId, channelId);
+            if (channel === undefined || !channel.enabled) continue;
+            try {
+              const resolved = await resolveVaultTemplates(channel.config, lookupNotifySecret);
+              for (const s of resolved.usedSecrets) scrubber.register(s.name, s.plaintext);
+              resolvedNotifyChannels.push({
+                id: channel.id,
+                name: channel.name,
+                kind: channel.kind,
+                config: resolved.value,
+              });
+            } catch {
+              // 渠道密钥解析失败不影响主执行链路
+            }
+          }
+          if (runtimeSnapshot.notify.enableAgentTool && resolvedNotifyChannels.length > 0 && effectiveHarnessKind !== 'acp') {
+            extraTools.push(
+              createNotifySendTool({
+                channels: resolvedNotifyChannels,
+                maxAlerts: runtimeSnapshot.notify.maxAgentAlerts,
+                urlPolicy: notifyUrlPolicy,
+                scrubber,
+                taskId: input.taskId,
+                ...(options.sendNotificationImpl ? { sendImpl: options.sendNotificationImpl } : {}),
+                onDelivery: async (rec) => {
+                  await options.notifications?.appendNotificationDelivery(input.tenantId, {
+                    id: `dlv_${randomUUID()}`,
+                    channelId: rec.channelId,
+                    taskId: input.taskId,
+                    triggerKind: 'agent_alert',
+                    severity: rec.severity,
+                    status: rec.status,
+                    ...(rec.httpStatus === undefined ? {} : { httpStatus: rec.httpStatus }),
+                    ...(rec.errorMessage === undefined ? {} : { errorMessage: rec.errorMessage }),
+                    payloadPreview: rec.payloadPreview,
+                    createdAt: now().toISOString(),
+                  }).catch(() => undefined);
+                },
+              })
+            );
           }
         }
         const toolsEnabled = (packageCapabilityRefs.length > 0 && options.hasRuntimeTools?.(packageCapabilityRefs) === true) || extraTools.length > 0;
@@ -771,6 +839,14 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
         };
         heartbeat({ phase: 'committed', sliceNumber: input.sliceNumber });
         await options.afterCommit?.(result);
+        if (result.done) {
+          terminalNotifyEvent = {
+            event: 'succeeded',
+            severity: 'info',
+            title: `Task succeeded: ${input.taskId}`,
+            message: `Slice ${input.sliceNumber} committed successfully.`,
+          };
+        }
         return result;
       } catch (cause) {
         if (livePackageLogDetail === undefined && isPackageInput) {
@@ -811,6 +887,12 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
           }
           await options.store.cancelSlice(idempotencyKey, ownerToken, cancelledProjectionOf(input, now().toISOString()));
           settledInLedger = true;
+          terminalNotifyEvent = {
+            event: 'timeout',
+            severity: 'warning',
+            title: `Task timed out or cancelled: ${input.taskId}`,
+            message: cause instanceof Error ? cause.message.slice(0, 300) : 'Task cancelled or timed out',
+          };
           throw cause instanceof CancelledFailure ? cause : new CancelledFailure('TASK_SLICE_CANCELLED');
         }
         if (cause instanceof Error && cause.message === 'TASK_EFFECT_CLAIM_LOST') {
@@ -839,6 +921,12 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
           await options.store.markEffectUnknown(idempotencyKey, ownerToken, result,
             projectionOf(input, result, 'effect_unknown', input.sliceNumber - 1, now().toISOString()));
           settledInLedger = true;
+          terminalNotifyEvent = {
+            event: 'effect_unknown',
+            severity: 'warning',
+            title: `Task effect unknown: ${input.taskId}`,
+            message: result.detail ?? 'Agent Slice ended without a known committed outcome',
+          };
           return result;
         }
         const detail = classified.detail.slice(0, 500);
@@ -849,6 +937,12 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
         await options.store.markSliceFailed(idempotencyKey, ownerToken, failed,
           projectionOf(input, failed, 'failed', input.sliceNumber - 1, now().toISOString(), classified.failureCode, classified.detail));
         settledInLedger = true;
+        terminalNotifyEvent = {
+          event: 'failed',
+          severity: 'critical',
+          title: `Task failed: ${input.taskId}`,
+          message: `${classified.failureCode}: ${detail}`.slice(0, 300),
+        };
         if (isPackageInput && packageRecord !== undefined && options.outputStore !== undefined) {
           // 失败也产出可校验运行结果（最小形态）；写入失败只记日志，不改变失败语义。
           try {
@@ -883,6 +977,53 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
           await liveRunLog.finish(livePackageLogDetail.outcome, livePackageLogDetail).catch((cause) => {
             process.stderr.write(`live slice run-log finish failed for ${input.taskId}: ${cause instanceof Error ? cause.message : 'unknown'}\n`);
           });
+        }
+        // 终态旁路通知（best-effort）：投递失败仅记录失败状态，绝不翻转或影响任务结果。
+        if (
+          terminalNotifyEvent !== undefined &&
+          runtimeSnapshot !== undefined &&
+          resolvedNotifyChannels.length > 0 &&
+          runtimeSnapshot.notify.onEvents.includes(terminalNotifyEvent.event)
+        ) {
+          const sender = options.sendNotificationImpl ?? sendNotification;
+          for (const ch of resolvedNotifyChannels) {
+            try {
+              const res = await sender(
+                ch,
+                {
+                  severity: terminalNotifyEvent.severity,
+                  title: terminalNotifyEvent.title,
+                  message: terminalNotifyEvent.message,
+                  taskId: input.taskId,
+                },
+                { urlPolicy: notifyUrlPolicy, scrubber }
+              );
+              await options.notifications?.appendNotificationDelivery(input.tenantId, {
+                id: `dlv_${randomUUID()}`,
+                channelId: ch.id,
+                taskId: input.taskId,
+                triggerKind: 'lifecycle',
+                severity: terminalNotifyEvent.severity,
+                status: res.status,
+                ...(res.httpStatus === undefined ? {} : { httpStatus: res.httpStatus }),
+                ...(res.errorMessage === undefined ? {} : { errorMessage: res.errorMessage }),
+                payloadPreview: res.payloadPreview,
+                createdAt: now().toISOString(),
+              }).catch(() => undefined);
+            } catch (notifyErr) {
+              await options.notifications?.appendNotificationDelivery(input.tenantId, {
+                id: `dlv_${randomUUID()}`,
+                channelId: ch.id,
+                taskId: input.taskId,
+                triggerKind: 'lifecycle',
+                severity: terminalNotifyEvent.severity,
+                status: 'failed',
+                errorMessage: scrubber.scrub(notifyErr instanceof Error ? notifyErr.message : 'Notification dispatch failed'),
+                payloadPreview: scrubber.scrub(terminalNotifyEvent.title),
+                createdAt: now().toISOString(),
+              }).catch(() => undefined);
+            }
+          }
         }
       }
     }

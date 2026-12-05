@@ -521,3 +521,39 @@ export interface McpServerProbeResult {
   tools: McpServerToolSummary[];
   server: McpServerRecord;
 }
+
+export type NotificationChannelKind = 'webhook' | 'hela' | 'feishu' | 'dingtalk';
+
+export interface NotificationChannelRecord {
+  tenantId: string;
+  id: string;
+  name: string;
+  kind: NotificationChannelKind;
+  config: Record<string, unknown>;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface NotificationChannelWrite {
+  id?: string;
+  name: string;
+  kind: NotificationChannelKind;
+  config: Record<string, unknown>;
+  enabled?: boolean;
+}
+
+export interface NotificationDeliveryRecord {
+  tenantId: string;
+  id: string;
+  channelId: string;
+  taskId?: string;
+  triggerKind: 'test' | 'lifecycle' | 'agent_alert';
+  severity: 'info' | 'warning' | 'critical';
+  status: 'sent' | 'failed' | 'rate_limited';
+  httpStatus?: number;
+  errorMessage?: string;
+  payloadPreview?: string;
+  createdAt: string;
+}

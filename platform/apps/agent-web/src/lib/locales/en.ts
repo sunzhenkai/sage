@@ -40,6 +40,7 @@ export const en = {
     runtimeProfiles: 'Profiles',
     runtimeSkills: 'Skills',
     runtimeMcp: 'MCP Servers',
+    runtimeNotifications: 'Notifications',
     runtimeVault: 'Vault',
     settings: 'Settings'
   },
@@ -1348,5 +1349,33 @@ export const en = {
     emptyTitle: 'No MCP servers configured',
     emptyHint: 'Add an external MCP server to expose its tools to native, pi, or ACP task runs.',
     deleteConfirm: 'Delete MCP server "{id}"?'
+  },
+  notifications: {
+    title: 'Notifications',
+    subtitle: 'Manage Webhook, Hela, Feishu, and DingTalk channels with {{vault:key}} secrets, lifecycle alerts, and delivery logs.',
+    channelsTab: 'Channels',
+    deliveriesTab: 'Deliveries',
+    createButton: 'New channel',
+    createTitle: 'Create Notification Channel',
+    editTitle: 'Edit Notification Channel',
+    idLabel: 'Channel ID',
+    idPlaceholder: 'e.g. hela-ops',
+    nameLabel: 'Display name',
+    kindLabel: 'Kind',
+    urlLabel: 'Webhook / Endpoint URL',
+    baseUrlLabel: 'Hela Base URL',
+    apiKeyLabel: 'API Key ({{vault:key}})',
+    webhookUrlLabel: 'Bot Webhook URL',
+    secretLabel: 'Signing Secret ({{vault:key}})',
+    enabledLabel: 'Enabled',
+    testButton: 'Test',
+    testSent: 'Test sent to "{id}" ({status})',
+    emptyChannelsTitle: 'No notification channels',
+    emptyChannelsHint: 'Create a Webhook, Hela, Feishu, or DingTalk channel to receive task lifecycle alerts.',
+    emptyDeliveriesTitle: 'No notification deliveries yet',
+    deleteConfirm: 'Delete notification channel "{id}"?',
+    eventsLabel: 'Notify on events',
+    enableAgentToolLabel: 'Allow agent notify_send tool',
+    maxAgentAlertsLabel: 'Max agent alerts per run'
   }
 } as const;

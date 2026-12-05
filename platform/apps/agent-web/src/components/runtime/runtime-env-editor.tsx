@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { Field, Input, Select, Textarea } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
-import type { RuntimeHarnessKind, RuntimePermissionMode, TaskRuntimeEnvInput } from '@/lib/types';
+import type { RuntimeHarnessKind, RuntimeNotifyLifecycleEvent, RuntimePermissionMode, TaskRuntimeEnvInput } from '@/lib/types';
 
 const splitCsv = (raw: string): string[] =>
   raw.split(',').map((s) => s.trim()).filter(Boolean);
@@ -35,10 +36,12 @@ export function RuntimeEnvEditor({
   const connectionsQuery = useQuery({ queryKey: ['providers', 'connections'], queryFn: api.providers.list });
   const skillsQuery = useQuery({ queryKey: ['runtime-skills'], queryFn: api.skills.list });
   const mcpQuery = useQuery({ queryKey: ['runtime-mcp-servers'], queryFn: api.mcpServers.list });
+  const notifyQuery = useQuery({ queryKey: ['runtime-notify-channels'], queryFn: api.notify.listChannels });
   const profiles = profilesQuery.data?.items ?? [];
   const connections = connectionsQuery.data?.connections ?? [];
   const availableSkills = (skillsQuery.data?.items ?? []).filter((s) => s.enabled);
   const availableMcpServers = (mcpQuery.data?.items ?? []).filter((m) => m.enabled);
+  const availableNotifyChannels = (notifyQuery.data?.items ?? []).filter((c) => c.enabled);
 
   const update = (patch: { [K in keyof TaskRuntimeEnvInput]?: TaskRuntimeEnvInput[K] | undefined }) => {
     const next: Record<string, unknown> = { ...value };
@@ -216,6 +219,93 @@ export function RuntimeEnvEditor({
             })}
           </div>
         </Field>
+      ) : null}
+
+      {availableNotifyChannels.length > 0 ? (
+        <div className="space-y-2 rounded-md border border-line p-2.5">
+          <Field label={t('notifications.title')}>
+            <div className="flex flex-wrap gap-1.5">
+              {availableNotifyChannels.map((ch) => {
+                const currentIds = value.notify?.channelIds ?? [];
+                const selected = currentIds.includes(ch.id);
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => {
+                      const nextIds = selected ? currentIds.filter((x) => x !== ch.id) : [...currentIds, ch.id];
+                      const nextNotify = { ...(value.notify ?? {}) };
+                      if (nextIds.length) nextNotify.channelIds = nextIds;
+                      else delete nextNotify.channelIds;
+                      update({ notify: Object.keys(nextNotify).length ? nextNotify : undefined });
+                    }}
+                    className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                      selected ? 'border-accent bg-accent-tint text-accent-ink' : 'border-line text-muted hover:text-ink'
+                    }`}
+                  >
+                    {ch.name} ({ch.id})
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+          <Field label={t('notifications.eventsLabel')}>
+            <div className="flex flex-wrap gap-1.5">
+              {(['succeeded', 'failed', 'timeout', 'effect_unknown'] as const satisfies readonly RuntimeNotifyLifecycleEvent[]).map((ev) => {
+                const currentEvs = value.notify?.onEvents ?? [];
+                const selected = currentEvs.includes(ev);
+                return (
+                  <button
+                    key={ev}
+                    type="button"
+                    onClick={() => {
+                      const nextEvs = selected ? currentEvs.filter((x) => x !== ev) : [...currentEvs, ev];
+                      const nextNotify = { ...(value.notify ?? {}) };
+                      if (nextEvs.length) nextNotify.onEvents = nextEvs;
+                      else delete nextNotify.onEvents;
+                      update({ notify: Object.keys(nextNotify).length ? nextNotify : undefined });
+                    }}
+                    className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                      selected ? 'border-accent bg-accent-tint text-accent-ink' : 'border-line text-muted hover:text-ink'
+                    }`}
+                  >
+                    {ev}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Switch
+              checked={value.notify?.enableAgentTool ?? false}
+              label={t('notifications.enableAgentToolLabel')}
+              onChange={(checked) => {
+                const nextNotify = { ...(value.notify ?? {}) };
+                if (checked) nextNotify.enableAgentTool = true;
+                else delete nextNotify.enableAgentTool;
+                update({ notify: Object.keys(nextNotify).length ? nextNotify : undefined });
+              }}
+            />
+            <div className="w-36">
+              <Field label={t('notifications.maxAgentAlertsLabel')}>
+                <Input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={value.notify?.maxAgentAlerts ?? ''}
+                  placeholder="5"
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    const nextNotify = { ...(value.notify ?? {}) };
+                    if (e.target.value && Number.isInteger(n) && n >= 1) nextNotify.maxAgentAlerts = n;
+                    else delete nextNotify.maxAgentAlerts;
+                    update({ notify: Object.keys(nextNotify).length ? nextNotify : undefined });
+                  }}
+                />
+              </Field>
+            </div>
+          </div>
+        </div>
       ) : null}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

@@ -394,3 +394,104 @@ export const mcpServerTools: readonly ToolDef[] = [
     build: (a) => ({ method: 'POST', path: `/v1/mcp-servers/${encodeURIComponent(String(a.id ?? ''))}/probe` }),
   },
 ];
+
+export const notifyTools: readonly ToolDef[] = [
+  {
+    name: 'notify_channel_list',
+    description: 'List configured notification channels.',
+    schema: { enabled: z.enum(['true', 'false']).optional() },
+    build: (a) => ({
+      method: 'GET',
+      path: '/v1/notify-channels',
+      ...(a.enabled === undefined ? {} : { query: { enabled: a.enabled } }),
+    }),
+  },
+  {
+    name: 'notify_channel_create',
+    description: 'Create a notification channel (webhook, hela, feishu, or dingtalk).',
+    schema: {
+      id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+      name: z.string().min(1),
+      kind: z.enum(['webhook', 'hela', 'feishu', 'dingtalk']),
+      config: z.record(z.string(), z.unknown()),
+      enabled: z.boolean().optional(),
+    },
+    build: (a) => ({
+      method: 'POST',
+      path: '/v1/notify-channels',
+      body: {
+        id: a.id,
+        name: a.name,
+        kind: a.kind,
+        config: a.config,
+        ...(a.enabled === undefined ? {} : { enabled: a.enabled }),
+      },
+    }),
+  },
+  {
+    name: 'notify_channel_update',
+    description: 'Update an existing notification channel.',
+    schema: {
+      id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+      name: z.string().optional(),
+      kind: z.enum(['webhook', 'hela', 'feishu', 'dingtalk']).optional(),
+      config: z.record(z.string(), z.unknown()).optional(),
+      enabled: z.boolean().optional(),
+    },
+    build: (a) => ({
+      method: 'PUT',
+      path: `/v1/notify-channels/${encodeURIComponent(String(a.id ?? ''))}`,
+      body: {
+        ...(a.name === undefined ? {} : { name: a.name }),
+        ...(a.kind === undefined ? {} : { kind: a.kind }),
+        ...(a.config === undefined ? {} : { config: a.config }),
+        ...(a.enabled === undefined ? {} : { enabled: a.enabled }),
+      },
+    }),
+  },
+  {
+    name: 'notify_channel_delete',
+    description: 'Delete a notification channel by id.',
+    schema: { id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/) },
+    build: (a) => ({ method: 'DELETE', path: `/v1/notify-channels/${encodeURIComponent(String(a.id ?? ''))}` }),
+  },
+  {
+    name: 'notify_channel_test',
+    description: 'Send a test notification to a channel and record delivery history.',
+    schema: {
+      id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+      title: z.string().optional(),
+      message: z.string().optional(),
+    },
+    build: (a) => ({
+      method: 'POST',
+      path: `/v1/notify-channels/${encodeURIComponent(String(a.id ?? ''))}/test`,
+      body: {
+        ...(a.title === undefined ? {} : { title: a.title }),
+        ...(a.message === undefined ? {} : { message: a.message }),
+      },
+    }),
+  },
+  {
+    name: 'notify_delivery_list',
+    description: 'List notification delivery records.',
+    schema: {
+      taskId: z.string().optional(),
+      channelId: z.string().optional(),
+      limit: z.string().optional(),
+    },
+    build: (a) => ({
+      method: 'GET',
+      path: '/v1/notify-deliveries',
+      ...(a.taskId || a.channelId || a.limit
+        ? {
+            query: {
+              ...(a.taskId === undefined ? {} : { taskId: a.taskId }),
+              ...(a.channelId === undefined ? {} : { channelId: a.channelId }),
+              ...(a.limit === undefined ? {} : { limit: a.limit }),
+            },
+          }
+        : {}),
+    }),
+  },
+];

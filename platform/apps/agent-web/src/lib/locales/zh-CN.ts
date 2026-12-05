@@ -44,6 +44,7 @@ export const zhCN = {
     runtimeProfiles: '环境模板',
     runtimeSkills: '技能库',
     runtimeMcp: 'MCP 服务',
+    runtimeNotifications: '通知告警',
     runtimeVault: '凭据库',
     settings: '设置'
   },
@@ -1351,5 +1352,33 @@ export const zhCN = {
     emptyTitle: '暂无外部 MCP 服务',
     emptyHint: '添加外部 MCP 服务，使其工具可用于 native / pi 或 ACP 任务执行。',
     deleteConfirm: '确认删除 MCP 服务“{id}”？'
+  },
+  notifications: {
+    title: '通知告警',
+    subtitle: '管理 Webhook / Hela / 飞书 / 钉钉渠道（支持 {{vault:key}}）、任务终态通知与投递历史。',
+    channelsTab: '通知渠道',
+    deliveriesTab: '投递历史',
+    createButton: '新建渠道',
+    createTitle: '新建通知渠道',
+    editTitle: '编辑通知渠道',
+    idLabel: '渠道 ID',
+    idPlaceholder: '例如 hela-ops',
+    nameLabel: '显示名称',
+    kindLabel: '渠道类型',
+    urlLabel: 'Webhook URL',
+    baseUrlLabel: 'Hela Base URL',
+    apiKeyLabel: 'API Key（{{vault:key}}）',
+    webhookUrlLabel: '机器人 Webhook URL',
+    secretLabel: '加签密钥（{{vault:key}}）',
+    enabledLabel: '启用',
+    testButton: '测试发送',
+    testSent: '已向“{id}”发送测试通知（{status}）',
+    emptyChannelsTitle: '暂无通知渠道',
+    emptyChannelsHint: '创建 Webhook、Hela、飞书或钉钉渠道，用于接收任务终态与主动告警。',
+    emptyDeliveriesTitle: '暂无投递记录',
+    deleteConfirm: '确认删除通知渠道“{id}”？',
+    eventsLabel: '生命周期触发事件',
+    enableAgentToolLabel: '允许智能体调用 notify_send',
+    maxAgentAlertsLabel: '单次运行最大告警次数'
   }
 } satisfies DictionaryShape<typeof en>;

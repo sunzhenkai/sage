@@ -18,7 +18,10 @@ import {
   type ScheduleRuntimeBindingRecord, type ScheduleRuntimeBindingStore, type ScheduleRuntimeBindingWrite,
   type StandaloneTaskInputRecord, type StandaloneTaskInputStore, type ResolvedRuntimeEnvSnapshot,
   type RuntimeSkillAsset, type RuntimeSkillRecord, type RuntimeSkillSourceKind, type RuntimeSkillStore, type RuntimeSkillWrite,
-  type McpServerRecord, type McpServerStore, type McpServerToolSummary, type McpServerTransport, type McpServerWrite
+  type McpServerRecord, type McpServerStore, type McpServerToolSummary, type McpServerTransport, type McpServerWrite,
+  type NotificationChannelKind, type NotificationChannelRecord, type NotificationChannelWrite,
+  type NotificationDeliveryFilter, type NotificationDeliveryRecord, type NotificationDeliveryStatus,
+  type NotificationDeliveryWrite, type NotificationSeverity, type NotificationStore, type NotificationTriggerKind
 } from '@sage/task-domain';
 
 export class TaskStoreError extends Error {
@@ -157,7 +160,8 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       new URL('../../task-domain/migrations/014_harnix_settings.sql', import.meta.url),
       new URL('../../task-domain/migrations/015_runtime_vault_and_profiles.sql', import.meta.url),
       new URL('../../task-domain/migrations/016_runtime_skills.sql', import.meta.url),
-      new URL('../../task-domain/migrations/017_runtime_mcp_servers.sql', import.meta.url)
+      new URL('../../task-domain/migrations/017_runtime_mcp_servers.sql', import.meta.url),
+      new URL('../../task-domain/migrations/018_runtime_notifications.sql', import.meta.url)
     ];
     const migrations = (await Promise.all(migrationUrls.map((url) => readFile(url, 'utf8'))))
       .map((sql) => sql.replace(/^\s*BEGIN;\s*/, '').replace(/\s*COMMIT;\s*$/, '').trim());
@@ -1754,6 +1758,131 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       WHERE tenant_id=$1 AND id=$2 RETURNING id`, [tenantId, id]);
     return deleted.rowCount === 1;
   }
+
+  #mapNotificationChannelRow(row: {
+    tenant_id: string; id: string; name: string; kind: string; config: unknown;
+    enabled: boolean; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+  }): NotificationChannelRecord {
+    const kind: NotificationChannelKind =
+      row.kind === 'hela' || row.kind === 'feishu' || row.kind === 'dingtalk' ? row.kind : 'webhook';
+    return {
+      tenantId: row.tenant_id,
+      id: row.id,
+      name: row.name,
+      kind,
+      config: (typeof row.config === 'object' && row.config !== null && !Array.isArray(row.config)
+        ? row.config
+        : {}) as Readonly<Record<string, unknown>>,
+      enabled: row.enabled,
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.updated_at),
+      ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    };
+  }
+
+  async listNotificationChannels(tenantId: string): Promise<readonly NotificationChannelRecord[]> {
+    const result = await this.#query<{
+      tenant_id: string; id: string; name: string; kind: string; config: unknown;
+      enabled: boolean; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('listNotificationChannels', `SELECT tenant_id, id, name, kind, config, enabled, created_at, updated_at, updated_by
+      FROM notification_channels WHERE tenant_id=$1 ORDER BY updated_at DESC, id ASC`, [tenantId]);
+    return result.rows.map((r) => this.#mapNotificationChannelRow(r));
+  }
+
+  async getNotificationChannel(tenantId: string, id: string): Promise<NotificationChannelRecord | undefined> {
+    const result = await this.#query<{
+      tenant_id: string; id: string; name: string; kind: string; config: unknown;
+      enabled: boolean; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('getNotificationChannel', `SELECT tenant_id, id, name, kind, config, enabled, created_at, updated_at, updated_by
+      FROM notification_channels WHERE tenant_id=$1 AND id=$2`, [tenantId, id]);
+    const row = result.rows[0];
+    return row === undefined ? undefined : this.#mapNotificationChannelRow(row);
+  }
+
+  async upsertNotificationChannel(tenantId: string, id: string, write: NotificationChannelWrite, nowIso: string): Promise<NotificationChannelRecord> {
+    const result = await this.#query<{
+      tenant_id: string; id: string; name: string; kind: string; config: unknown;
+      enabled: boolean; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('upsertNotificationChannel', `INSERT INTO notification_channels
+      (tenant_id, id, name, kind, config, enabled, created_at, updated_at, updated_by)
+      VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$7,$8)
+      ON CONFLICT (tenant_id, id) DO UPDATE SET
+        name=EXCLUDED.name, kind=EXCLUDED.kind, config=EXCLUDED.config,
+        enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at, updated_by=EXCLUDED.updated_by
+      RETURNING tenant_id, id, name, kind, config, enabled, created_at, updated_at, updated_by`,
+    [tenantId, id, write.name, write.kind, json(write.config), write.enabled ?? true, iso(nowIso), write.updatedBy ?? null]);
+    return this.#mapNotificationChannelRow(result.rows[0]!);
+  }
+
+  async deleteNotificationChannel(tenantId: string, id: string): Promise<boolean> {
+    const deleted = await this.#query('deleteNotificationChannel', `DELETE FROM notification_channels
+      WHERE tenant_id=$1 AND id=$2 RETURNING id`, [tenantId, id]);
+    return deleted.rowCount === 1;
+  }
+
+  async appendNotificationDelivery(tenantId: string, write: NotificationDeliveryWrite): Promise<NotificationDeliveryRecord> {
+    const result = await this.#query<{
+      tenant_id: string; id: string; channel_id: string; task_id: string | null;
+      trigger_kind: string; severity: string; status: string;
+      http_status: number | null; error_message: string | null; payload_preview: string | null; created_at: Date | string;
+    }>('appendNotificationDelivery', `INSERT INTO notification_deliveries
+      (tenant_id, id, channel_id, task_id, trigger_kind, severity, status, http_status, error_message, payload_preview, created_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+      RETURNING tenant_id, id, channel_id, task_id, trigger_kind, severity, status, http_status, error_message, payload_preview, created_at`,
+    [
+      tenantId, write.id, write.channelId, write.taskId ?? null,
+      write.triggerKind, write.severity, write.status,
+      write.httpStatus ?? null, write.errorMessage ?? null, write.payloadPreview ?? null, iso(write.createdAt),
+    ]);
+    const row = result.rows[0]!;
+    return {
+      tenantId: row.tenant_id,
+      id: row.id,
+      channelId: row.channel_id,
+      ...(row.task_id === null ? {} : { taskId: row.task_id }),
+      triggerKind: row.trigger_kind as NotificationTriggerKind,
+      severity: row.severity as NotificationSeverity,
+      status: row.status as NotificationDeliveryStatus,
+      ...(row.http_status === null ? {} : { httpStatus: row.http_status }),
+      ...(row.error_message === null ? {} : { errorMessage: row.error_message }),
+      ...(row.payload_preview === null ? {} : { payloadPreview: row.payload_preview }),
+      createdAt: iso(row.created_at),
+    };
+  }
+
+  async listNotificationDeliveries(tenantId: string, filter?: NotificationDeliveryFilter): Promise<readonly NotificationDeliveryRecord[]> {
+    const conds = ['tenant_id=$1'];
+    const params: unknown[] = [tenantId];
+    if (filter?.taskId) {
+      params.push(filter.taskId);
+      conds.push(`task_id=$${params.length}`);
+    }
+    if (filter?.channelId) {
+      params.push(filter.channelId);
+      conds.push(`channel_id=$${params.length}`);
+    }
+    const limit = Math.min(Math.max(filter?.limit ?? 50, 1), 200);
+    params.push(limit);
+    const result = await this.#query<{
+      tenant_id: string; id: string; channel_id: string; task_id: string | null;
+      trigger_kind: string; severity: string; status: string;
+      http_status: number | null; error_message: string | null; payload_preview: string | null; created_at: Date | string;
+    }>('listNotificationDeliveries', `SELECT tenant_id, id, channel_id, task_id, trigger_kind, severity, status, http_status, error_message, payload_preview, created_at
+      FROM notification_deliveries WHERE ${conds.join(' AND ')} ORDER BY created_at DESC LIMIT $${params.length}`, params);
+    return result.rows.map((row) => ({
+      tenantId: row.tenant_id,
+      id: row.id,
+      channelId: row.channel_id,
+      ...(row.task_id === null ? {} : { taskId: row.task_id }),
+      triggerKind: row.trigger_kind as NotificationTriggerKind,
+      severity: row.severity as NotificationSeverity,
+      status: row.status as NotificationDeliveryStatus,
+      ...(row.http_status === null ? {} : { httpStatus: row.http_status }),
+      ...(row.error_message === null ? {} : { errorMessage: row.error_message }),
+      ...(row.payload_preview === null ? {} : { payloadPreview: row.payload_preview }),
+      createdAt: iso(row.created_at),
+    }));
+  }
 }
 
 export type {
@@ -1766,4 +1895,5 @@ export type {
   StandaloneTaskInputStore,
   RuntimeSkillStore,
   McpServerStore,
+  NotificationStore,
 };

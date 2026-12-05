@@ -11,7 +11,7 @@ import {
   harnessTools,
 } from './provider.js';
 import { netProbeRuleTools, sshTargetTools } from './capabilities.js';
-import { vaultSecretTools, runtimeProfileTools, runtimeBindingTools, skillTools, mcpServerTools } from './runtime-env.js';
+import { vaultSecretTools, runtimeProfileTools, runtimeBindingTools, skillTools, mcpServerTools, notifyTools } from './runtime-env.js';
 
 /**
  * 全量 tool registry：1:1 映射 /v1/* 既有端点。
@@ -37,6 +37,7 @@ export const allTools: readonly ToolDef[] = [
   ...runtimeBindingTools,
   ...skillTools,
   ...mcpServerTools,
+  ...notifyTools,
 ];
 
 /** 判据 10 资源组 → 至少一个 tool 覆盖断言用。 */
@@ -57,6 +58,8 @@ export const REQUIRED_GROUPS = [
   'runtime_profile',
   'skill',
   'mcp_server',
+  'notify_channel',
+  'notify_delivery',
 ] as const;
 
 /** 被排除端点（SHALL NOT 出现在 tools/list）。 */

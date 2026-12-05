@@ -572,4 +572,133 @@ describe('S2 worker runtime-env execution', () => {
       },
     ]);
   });
+
+  it('injects notify_send and fires best-effort terminal lifecycle notification without flipping task state on delivery error', async () => {
+    const secretBackend = new LocalAesGcmSecretBackend([randomBytes(32)]);
+    const deliveries: Array<{ triggerKind: string; status: string; channelId: string }> = [];
+    const commitStore: TaskCommitStore = {
+      claimSlice: async (): Promise<SliceClaim> => ({ status: 'claimed' }),
+      commitSlice: async () => undefined,
+      markEffectUnknown: async () => undefined,
+      markSliceFailed: async () => undefined,
+      cancelSlice: async () => undefined,
+    };
+    const outputStore: TaskRunOutputStore = {
+      writeRunOutput: async () => ({ status: 'stored' }),
+      getRunOutput: async () => undefined,
+    };
+
+    let capturedToolNames: string[] = [];
+    const activities = createAgentTaskActivities({
+      secretBackend,
+      store: commitStore,
+      projectionStore: { writeProjection: async () => undefined },
+      outputStore,
+      inputResolver: { resolve: async () => 'Notify test' },
+      notifications: {
+        getNotificationChannel: async () => ({
+          tenantId: 'tenant-local',
+          id: 'hela-ops',
+          name: 'Hela Ops',
+          kind: 'hela',
+          config: { baseUrl: 'http://hela.lan' },
+          enabled: true,
+          createdAt: '2026-12-05T00:00:00Z',
+          updatedAt: '2026-12-05T00:00:00Z',
+        }),
+        appendNotificationDelivery: async (tenantId, write) => {
+          deliveries.push({ triggerKind: write.triggerKind, status: write.status, channelId: write.channelId });
+          return { tenantId, ...write };
+        },
+      },
+      sendNotificationImpl: async () => {
+        throw new Error('upstream webhook down');
+      },
+      providerConnections: {
+        listProviderConnections: async () => [
+          {
+            tenantId: 'tenant-local',
+            id: 'conn-1',
+            name: 'OpenAI',
+            source: 'user',
+            adapterKind: 'openai-compatible',
+            baseUrl: 'https://api.example.invalid/v1',
+            modelId: 'gpt-4o',
+            enabled: true,
+            credentialPresent: true,
+            createdAt: '2026-12-05T00:00:00Z',
+            updatedAt: '2026-12-05T00:00:00Z',
+          },
+        ],
+        getProviderConnection: async () => ({
+          tenantId: 'tenant-local',
+          id: 'conn-1',
+          name: 'OpenAI',
+          source: 'user',
+          adapterKind: 'openai-compatible',
+          baseUrl: 'https://api.example.invalid/v1',
+          modelId: 'gpt-4o',
+          enabled: true,
+          credentialPresent: true,
+          createdAt: '2026-12-05T00:00:00Z',
+          updatedAt: '2026-12-05T00:00:00Z',
+        }),
+        getProviderCredential: async () => ({ ...secretBackend.seal('test-key'), updatedAt: '2026-12-05T00:00:00Z' }),
+      } as unknown as NonNullable<Parameters<typeof createAgentTaskActivities>[0]['providerConnections']>,
+      standaloneInputReader: {
+        getStandaloneTaskInput: async (tenantId, taskId) => ({
+          tenantId,
+          taskId,
+          title: 'Notify check',
+          prompt: 'Notify test',
+          resolvedSnapshot: {
+            schemaVersion: 'RuntimeEnvSnapshot.v1',
+            harness: { kind: 'native' },
+            provider: { connectionId: 'conn-1', modelId: 'gpt-4o' },
+            skillSlugs: [],
+            mcpServerIds: [],
+            vaultSecretNames: [],
+            notify: { channelIds: ['hela-ops'], onEvents: ['succeeded'], enableAgentTool: true, maxAgentAlerts: 2 },
+            capabilities: [],
+            envVars: {},
+            executionPolicy: {},
+          },
+          createdAt: '2026-12-05T00:00:00Z',
+        }),
+      },
+      liveClientFactory: (route, _mode, _max, _caps, _onProgress, _validate, harnixOptions) => {
+        capturedToolNames = (harnixOptions?.extraTools ?? []).map((t) => t.name);
+        return createLivePackageAgentClient({
+          route: route ?? { adapterKind: 'anthropic', baseUrl: 'https://example.invalid', modelId: 'test', apiKey: 'k' },
+          kind: 'native',
+          ...(harnixOptions?.extraTools
+            ? {
+                tools: harnixOptions.extraTools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })),
+                executeTool: async () => ({ content: '{}', isError: false }),
+              }
+            : {}),
+          invoker: async () => ({ text: 'ok', tokens: 2, done: true }),
+        });
+      },
+    });
+
+    const env = new MockActivityEnvironment();
+    const input: ExecuteAgentSliceInput = {
+      schemaVersion: '1',
+      taskType: 'sage.agent-task.v1',
+      taskId: 'adhoc-notify-1',
+      tenantId: 'tenant-local',
+      workflowId: 'wf-n1',
+      targetId: 'sage-dev-single',
+      attempt: 1,
+      sliceNumber: 1,
+      inputRef: 'task-input://standalone/tenant-local/adhoc-notify-1',
+      limits: { maxTurns: 4, maxToolCalls: 8, maxTokens: 4000, timeoutMs: 30_000 },
+    };
+    const res: AgentSliceResult = await env.run(activities.executeAgentSlice, input);
+    expect(res.outcome).toBe('committed');
+    expect(res.done).toBe(true);
+    expect(capturedToolNames).toEqual(['notify_send']);
+    expect(deliveries).toEqual([{ triggerKind: 'lifecycle', status: 'failed', channelId: 'hela-ops' }]);
+  });
 });

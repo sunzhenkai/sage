@@ -1,9 +1,9 @@
 {
   "schemaVersion": "1",
-  "sourceRevision": "fc76d7399e73d4a629dc9b9a0dd937fb1b7e8cde",
-  "sourceDigest": "sha256:76b5fdce3f8daabda2b66510afc5961c8d0e0a38b9d8ad51dd7222d14206dd8e",
+  "sourceRevision": "3de12f5462f6947b6e52dc80c6f08858fc4204f8",
+  "sourceDigest": "sha256:4a380177121de58db76c3efafa43f9eadf92b0c9874efaa22b5dfb6d6809ec67",
   "toolDigest": "sha256:e5f6937ec3396f886d0393bd08b5cb289a16eb4c80ff2c34c253b9a87609d67b",
-  "generatedAt": "2026-12-05T01:10:29.109Z",
+  "generatedAt": "2026-12-05T05:37:21.067Z",
   "caseId": "apgv/boundary/v1/public-surfaces",
   "layers": [
     "TypeScript-AST",
@@ -21,5 +21,5 @@
   ],
   "violations": [],
   "status": "PASS",
-  "contentDigest": "sha256:05d9af3c652505e16877d1dfa13ff455482d2e82e7169a126e82a55d9ca14f3a"
+  "contentDigest": "sha256:6d4d9c71f44ac3d2ea97fce4a7a18c99052991f60a4352731395d6749fbc6016"
 }

@@ -175,6 +175,18 @@ describe('task package input migration', () => {
     expect(sql).not.toMatch(/\bDELETE\s+FROM\b/i);
     expect(sql).not.toMatch(/\bTRUNCATE\b/i);
   });
+
+  it('adds notification_channels and notification_deliveries additively and rerunnably (018)', async () => {
+    const sql = await readFile(new URL('../migrations/018_runtime_notifications.sql', import.meta.url), 'utf8');
+    expect(sql.startsWith('BEGIN;')).toBe(true);
+    expect(sql.endsWith('COMMIT;\n')).toBe(true);
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS notification_channels');
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS notification_deliveries');
+    expect(sql).not.toMatch(/DROP\s+TABLE/i);
+    expect(sql).not.toMatch(/DROP\s+COLUMN/i);
+    expect(sql).not.toMatch(/\bDELETE\s+FROM\b/i);
+    expect(sql).not.toMatch(/\bTRUNCATE\b/i);
+  });
 });
 
 describe('ssh targets migration', () => {
@@ -221,6 +233,18 @@ describe('ssh targets migration', () => {
     expect(sql.endsWith('COMMIT;\n')).toBe(true);
     expect(sql).toContain('CREATE TABLE IF NOT EXISTS mcp_servers');
     expect(sql).toContain('PRIMARY KEY (tenant_id, id)');
+    expect(sql).not.toMatch(/DROP\s+TABLE/i);
+    expect(sql).not.toMatch(/DROP\s+COLUMN/i);
+    expect(sql).not.toMatch(/\bDELETE\s+FROM\b/i);
+    expect(sql).not.toMatch(/\bTRUNCATE\b/i);
+  });
+
+  it('adds notification_channels and notification_deliveries additively and rerunnably (018)', async () => {
+    const sql = await readFile(new URL('../migrations/018_runtime_notifications.sql', import.meta.url), 'utf8');
+    expect(sql.startsWith('BEGIN;')).toBe(true);
+    expect(sql.endsWith('COMMIT;\n')).toBe(true);
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS notification_channels');
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS notification_deliveries');
     expect(sql).not.toMatch(/DROP\s+TABLE/i);
     expect(sql).not.toMatch(/DROP\s+COLUMN/i);
     expect(sql).not.toMatch(/\bDELETE\s+FROM\b/i);

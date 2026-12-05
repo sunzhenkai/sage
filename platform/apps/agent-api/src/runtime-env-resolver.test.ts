@@ -145,5 +145,16 @@ describe('resolveAndFreezeTaskRuntimeEnv', () => {
         },
       })
     ).rejects.toMatchObject({ status: 404, code: 'MCP_SERVER_NOT_FOUND' });
+
+    await expect(
+      resolveAndFreezeTaskRuntimeEnv({
+        tenantId: 'tenant-local',
+        allowUnboundProvider: true,
+        runOverride: { notify: { channelIds: ['missing-ch'] } },
+        stores: {
+          notificationChannels: { getNotificationChannel: async () => undefined },
+        },
+      })
+    ).rejects.toMatchObject({ status: 404, code: 'NOTIFY_CHANNEL_NOT_FOUND' });
   });
 });

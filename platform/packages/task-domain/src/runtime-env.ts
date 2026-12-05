@@ -4,6 +4,7 @@ export const VAULT_SECRET_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/;
 export const RUNTIME_PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const SKILL_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const MCP_SERVER_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const NOTIFY_CHANNEL_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const ENV_VAR_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 
 const SENSITIVE_ENV_KEY_PATTERN =
@@ -655,4 +656,71 @@ export interface McpServerStore {
     probedAtIso: string
   ): Promise<McpServerRecord | undefined>;
   deleteMcpServer(tenantId: string, id: string): Promise<boolean>;
+}
+
+export type NotificationChannelKind = 'webhook' | 'hela' | 'feishu' | 'dingtalk';
+export type NotificationTriggerKind = 'test' | 'lifecycle' | 'agent_alert';
+export type NotificationSeverity = 'info' | 'warning' | 'critical';
+export type NotificationDeliveryStatus = 'sent' | 'failed' | 'rate_limited';
+
+export interface NotificationChannelRecord {
+  readonly tenantId: string;
+  readonly id: string;
+  readonly name: string;
+  readonly kind: NotificationChannelKind;
+  readonly config: Readonly<Record<string, unknown>>;
+  readonly enabled: boolean;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly updatedBy?: string;
+}
+
+export interface NotificationChannelWrite {
+  readonly name: string;
+  readonly kind: NotificationChannelKind;
+  readonly config: Readonly<Record<string, unknown>>;
+  readonly enabled?: boolean;
+  readonly updatedBy?: string;
+}
+
+export interface NotificationDeliveryRecord {
+  readonly tenantId: string;
+  readonly id: string;
+  readonly channelId: string;
+  readonly taskId?: string;
+  readonly triggerKind: NotificationTriggerKind;
+  readonly severity: NotificationSeverity;
+  readonly status: NotificationDeliveryStatus;
+  readonly httpStatus?: number;
+  readonly errorMessage?: string;
+  readonly payloadPreview?: string;
+  readonly createdAt: string;
+}
+
+export interface NotificationDeliveryWrite {
+  readonly id: string;
+  readonly channelId: string;
+  readonly taskId?: string;
+  readonly triggerKind: NotificationTriggerKind;
+  readonly severity: NotificationSeverity;
+  readonly status: NotificationDeliveryStatus;
+  readonly httpStatus?: number;
+  readonly errorMessage?: string;
+  readonly payloadPreview?: string;
+  readonly createdAt: string;
+}
+
+export interface NotificationDeliveryFilter {
+  readonly taskId?: string;
+  readonly channelId?: string;
+  readonly limit?: number;
+}
+
+export interface NotificationStore {
+  listNotificationChannels(tenantId: string): Promise<readonly NotificationChannelRecord[]>;
+  getNotificationChannel(tenantId: string, id: string): Promise<NotificationChannelRecord | undefined>;
+  upsertNotificationChannel(tenantId: string, id: string, write: NotificationChannelWrite, nowIso: string): Promise<NotificationChannelRecord>;
+  deleteNotificationChannel(tenantId: string, id: string): Promise<boolean>;
+  appendNotificationDelivery(tenantId: string, write: NotificationDeliveryWrite): Promise<NotificationDeliveryRecord>;
+  listNotificationDeliveries(tenantId: string, filter?: NotificationDeliveryFilter): Promise<readonly NotificationDeliveryRecord[]>;
 }

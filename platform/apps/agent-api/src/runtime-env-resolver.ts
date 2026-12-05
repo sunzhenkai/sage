@@ -3,6 +3,7 @@ import {
   resolveRuntimeEnv,
   type AppRuntimeBindingStore,
   type McpServerStore,
+  type NotificationStore,
   type ProviderConnectionStore,
   type ResolvedRuntimeEnvSnapshot,
   type RunAgentSettingsStore,
@@ -33,6 +34,7 @@ export interface RuntimeEnvResolverStores {
   readonly scheduleBindings?: Pick<ScheduleRuntimeBindingStore, 'getScheduleRuntimeBinding'>;
   readonly runtimeSkills?: Pick<RuntimeSkillStore, 'getRuntimeSkill'>;
   readonly mcpServers?: Pick<McpServerStore, 'getMcpServer'>;
+  readonly notificationChannels?: Pick<NotificationStore, 'getNotificationChannel'>;
 }
 
 export interface ResolveAndFreezeInput {
@@ -199,6 +201,27 @@ export async function resolveAndFreezeTaskRuntimeEnv(
           409,
           'MCP_SERVER_DISABLED',
           `MCP server '${serverId}' is disabled`
+        );
+      }
+    }
+  }
+
+  // 校验 notify.channelIds 存在且启用
+  if (snapshot.notify.channelIds.length > 0 && stores.notificationChannels) {
+    for (const channelId of snapshot.notify.channelIds) {
+      const channel = await stores.notificationChannels.getNotificationChannel(tenantId, channelId);
+      if (channel === undefined) {
+        throw new RuntimeEnvResolveError(
+          404,
+          'NOTIFY_CHANNEL_NOT_FOUND',
+          `Notification channel '${channelId}' was not found`
+        );
+      }
+      if (!channel.enabled) {
+        throw new RuntimeEnvResolveError(
+          409,
+          'NOTIFY_CHANNEL_DISABLED',
+          `Notification channel '${channelId}' is disabled`
         );
       }
     }

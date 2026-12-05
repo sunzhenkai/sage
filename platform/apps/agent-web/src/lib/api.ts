@@ -6,6 +6,7 @@ import type {
   AppCreateResult, AppDetail, AppDraft, AppRelease, AppReleaseDetail, AppReleaseResult, AppRunDetail, AppRunList, AppSummary,
   CatalogModelPage, CatalogProviderPage, CatalogStatus, ChatRun, HarnixSettings, HarnessDescriptor, HarnessHealthCheckResult, HarnessKind,
   McpServerProbeResult, McpServerRecord, McpServerWrite, Message,
+  NotificationChannelRecord, NotificationChannelWrite, NotificationDeliveryRecord,
   NetProbeRule, NetProbeRuleWrite,
   PackageRunResult, ProviderConnection,
   ProviderConnectionCheck, ProviderConnectionCheckResult, ProviderConnectionModelsQuery, ProviderConnectionModelsResult, ProviderConnectionWrite, RunAgentSettings,
@@ -280,5 +281,15 @@ export const api = {
     update: (id: string, body: Partial<McpServerWrite>) => request<{ server: McpServerRecord }>('PUT', `/v1/mcp-servers/${enc(id)}`, { body }),
     remove: (id: string) => request<{ deleted: boolean; id: string }>('DELETE', `/v1/mcp-servers/${enc(id)}`),
     probe: (id: string) => request<McpServerProbeResult>('POST', `/v1/mcp-servers/${enc(id)}/probe`, { body: {} })
+  },
+
+  notify: {
+    listChannels: () => request<{ items: NotificationChannelRecord[] }>('GET', '/v1/notify-channels'),
+    createChannel: (body: NotificationChannelWrite & { id: string }) => request<{ channel: NotificationChannelRecord }>('POST', '/v1/notify-channels', { body }),
+    updateChannel: (id: string, body: Partial<NotificationChannelWrite>) => request<{ channel: NotificationChannelRecord }>('PUT', `/v1/notify-channels/${enc(id)}`, { body }),
+    removeChannel: (id: string) => request<{ deleted: boolean; id: string }>('DELETE', `/v1/notify-channels/${enc(id)}`),
+    testChannel: (id: string, body?: { title?: string; message?: string }) => request<{ ok: boolean; delivery: NotificationDeliveryRecord }>('POST', `/v1/notify-channels/${enc(id)}/test`, { body: body ?? {} }),
+    listDeliveries: (query?: { taskId?: string; channelId?: string; limit?: number }) =>
+      request<{ items: NotificationDeliveryRecord[] }>('GET', '/v1/notify-deliveries', { ...(query ? { query: query as Query } : {}) })
   }
 };
