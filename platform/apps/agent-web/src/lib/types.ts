@@ -236,7 +236,7 @@ export interface ScheduleTriggerEvent { scheduleId: string; occurrenceId: string
 
 // ---- providers ----
 export interface ProviderConnection { id: string; name: string; source: 'user' | 'deployment-env'; adapterKind: 'openai-compatible' | 'anthropic'; baseUrl: string; modelId: string; /** Allowed model ids, default model first; older APIs may omit it (treat as [modelId]). */ models?: string[]; providerName?: string; modelName?: string; enabled: boolean; credentialPresent: boolean; createdAt: string; updatedAt: string; updatedBy?: string }
-export interface ProviderConnectionWrite { name: string; adapterKind: 'openai-compatible' | 'anthropic'; baseUrl: string; modelId: string; models?: string[]; providerName?: string; modelName?: string; apiKey?: string }
+export interface ProviderConnectionWrite { name: string; adapterKind: 'openai-compatible' | 'anthropic'; baseUrl: string; modelId: string; models?: string[]; providerName?: string; modelName?: string; apiKey?: string; enabled?: boolean }
 export interface ProviderConnectionCheck { adapterKind: 'openai-compatible' | 'anthropic'; baseUrl: string; modelId: string; apiKey?: string }
 export type ProviderConnectionCheckStatus = 'connected' | 'unauthorized' | 'unavailable';
 export interface ProviderConnectionCheckResult { status: ProviderConnectionCheckStatus; checkedAt: string; message: string }

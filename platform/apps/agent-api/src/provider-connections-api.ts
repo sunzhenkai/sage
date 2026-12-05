@@ -44,7 +44,7 @@ export interface ProviderConnectionView {
 }
 
 const ADAPTER_KINDS: readonly ProviderConnectionAdapterKind[] = ['openai-compatible', 'anthropic'];
-const writeFields = new Set(['name', 'adapterKind', 'baseUrl', 'modelId', 'models', 'providerName', 'modelName', 'apiKey']);
+const writeFields = new Set(['name', 'adapterKind', 'baseUrl', 'modelId', 'models', 'providerName', 'modelName', 'apiKey', 'enabled']);
 
 export class SecretWriteUnavailable extends Error {
   constructor(message: string) { super(message); this.name = 'SecretWriteUnavailable'; }
@@ -80,6 +80,7 @@ interface ParsedWrite {
   readonly providerName?: string;
   readonly modelName?: string;
   readonly apiKey?: string;
+  readonly enabled?: boolean;
 }
 
 const parseWrite = (body: unknown): { readonly write?: ParsedWrite; readonly error?: string } => {
@@ -105,6 +106,7 @@ const parseWrite = (body: unknown): { readonly write?: ParsedWrite; readonly err
   if (raw.providerName !== undefined && (typeof raw.providerName !== 'string' || raw.providerName.length > 128)) return { error: 'providerName must be a string of at most 128 characters' };
   if (raw.modelName !== undefined && (typeof raw.modelName !== 'string' || raw.modelName.length > 256)) return { error: 'modelName must be a string of at most 256 characters' };
   if (raw.apiKey !== undefined && (typeof raw.apiKey !== 'string' || raw.apiKey.length === 0)) return { error: 'apiKey must be a non-empty string when provided' };
+  if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') return { error: 'enabled must be a boolean' };
   return {
     write: {
       name: raw.name.trim(),
@@ -114,7 +116,8 @@ const parseWrite = (body: unknown): { readonly write?: ParsedWrite; readonly err
       ...(models === undefined ? {} : { models }),
       ...(raw.providerName === undefined ? {} : { providerName: raw.providerName as string }),
       ...(raw.modelName === undefined ? {} : { modelName: raw.modelName as string }),
-      ...(raw.apiKey === undefined ? {} : { apiKey: raw.apiKey as string })
+      ...(raw.apiKey === undefined ? {} : { apiKey: raw.apiKey as string }),
+      ...(raw.enabled === undefined ? {} : { enabled: raw.enabled }),
     }
   };
 };
@@ -234,7 +237,21 @@ export function registerProviderConnectionRoutes(app: FastifyInstance, options: 
     if (existing.source === 'deployment-env') {
       return sendError(reply, 409, 'PROVIDER_CONNECTION_PROTECTED', 'Deployment-env connections are maintained by the trusted bootstrap and cannot be modified via the API', false);
     }
-    const { write, error } = parseWrite(request.body);
+    const rawBody = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+      ? (request.body as Record<string, unknown>)
+      : {};
+    const mergedBody = {
+      name: rawBody.name ?? existing.name,
+      adapterKind: rawBody.adapterKind ?? existing.adapterKind,
+      baseUrl: rawBody.baseUrl ?? existing.baseUrl,
+      modelId: rawBody.modelId ?? existing.modelId,
+      ...(rawBody.models !== undefined ? { models: rawBody.models } : {}),
+      ...(rawBody.providerName !== undefined ? { providerName: rawBody.providerName } : existing.providerName !== undefined ? { providerName: existing.providerName } : {}),
+      ...(rawBody.modelName !== undefined ? { modelName: rawBody.modelName } : existing.modelName !== undefined ? { modelName: existing.modelName } : {}),
+      ...(rawBody.apiKey !== undefined ? { apiKey: rawBody.apiKey } : {}),
+      ...(rawBody.enabled !== undefined ? { enabled: rawBody.enabled } : {}),
+    };
+    const { write, error } = parseWrite(mergedBody);
     if (write === undefined) return sendError(reply, 400, 'PROVIDER_CONNECTION_INVALID_REQUEST', error ?? 'invalid request');
     let credential;
     if (write.apiKey !== undefined) {
@@ -249,7 +266,7 @@ export function registerProviderConnectionRoutes(app: FastifyInstance, options: 
         ...(write.models === undefined ? {} : { models: write.models }),
         ...(write.providerName === undefined ? {} : { providerName: write.providerName }),
         ...(write.modelName === undefined ? {} : { modelName: write.modelName }),
-        enabled: existing.enabled, updatedBy: `principal://${principal.principalId}`,
+        enabled: write.enabled ?? existing.enabled, updatedBy: `principal://${principal.principalId}`,
         ...(credential === undefined ? {} : { credential })
       }, now().toISOString());
       if (updated === undefined) return sendError(reply, 404, 'PROVIDER_CONNECTION_NOT_FOUND', 'Provider connection not found');

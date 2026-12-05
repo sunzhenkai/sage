@@ -451,4 +451,21 @@ describe('@sage/harness-harnix', () => {
     );
     expect(res.output).toContain('env=isolated-ok');
   });
+
+  it('wraps @harnix/tools-web into capability://web-tools/v1 bindings', async () => {
+    const { createWebCapabilityTools, WEB_TOOLS_CAPABILITY_REF } = await import('./web-tools.js');
+    const bindings = createWebCapabilityTools({
+      apiKey: 'ds-test-key',
+      fetchFn: async () =>
+        new Response(JSON.stringify({ query: 'sage', results: [{ title: 'Sage', url: 'https://example.invalid' }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    expect(bindings.map((b) => b.name)).toEqual(['web_search', 'web_fetch']);
+    expect(bindings[0]!.capabilityRef).toBe(WEB_TOOLS_CAPABILITY_REF);
+    const out = await bindings[0]!.execute({ query: 'sage' }, new AbortController().signal);
+    expect(out.isError).toBe(false);
+    expect(out.content).toContain('Sage');
+  });
 });

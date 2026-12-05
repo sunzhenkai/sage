@@ -159,11 +159,19 @@ export function registerSshTargetsRoutes(app: FastifyInstance, options: Register
     if (!SSH_TARGET_ALIAS_PATTERN.test(alias)) {
       return sendError(reply, 400, 'SSH_TARGET_INVALID', 'alias must match ^[a-z0-9][a-z0-9-]{0,63}$');
     }
+    const existing = await options.store.getSshTarget(options.tenantId, alias);
+    const rawObj = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+      ? (request.body as Record<string, unknown>)
+      : {};
     const parsed = parseWrite(request.body);
     if (parsed.error !== undefined || parsed.write === undefined) {
       return sendError(reply, 400, 'SSH_TARGET_INVALID', parsed.error ?? 'invalid body');
     }
     const write = parsed.write;
+    const preservedKnownHost =
+      rawObj.knownHostEntry === undefined ? existing?.knownHostEntry : write.knownHostEntry;
+    const preservedCustomChecks =
+      rawObj.customChecks === undefined ? (existing?.customChecks ?? {}) : write.customChecks;
     const nowIso = now().toISOString();
     let credential;
     if (write.privateKey !== undefined) {
@@ -180,8 +188,8 @@ export function registerSshTargetsRoutes(app: FastifyInstance, options: Register
         host: write.host,
         port: write.port,
         username: write.username,
-        ...(write.knownHostEntry === undefined ? {} : { knownHostEntry: write.knownHostEntry }),
-        customChecks: write.customChecks,
+        ...(preservedKnownHost === undefined ? {} : { knownHostEntry: preservedKnownHost }),
+        customChecks: preservedCustomChecks,
         enabled: write.enabled,
         updatedBy: principal.principalId,
         ...(credential === undefined ? {} : { credential }),

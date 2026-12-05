@@ -656,6 +656,9 @@ importers:
 
   packages/harness-harnix:
     dependencies:
+      '@harnix/tools-web':
+        specifier: file:../../vendor/harnix/harnix-tools-web.tgz
+        version: file:vendor/harnix/harnix-tools-web.tgz
       '@sage/agent-contracts':
         specifier: workspace:*
         version: link:../agent-contracts

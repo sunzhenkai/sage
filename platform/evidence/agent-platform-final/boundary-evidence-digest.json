@@ -1,9 +1,9 @@
 {
   "schemaVersion": "1",
-  "sourceRevision": "3de12f5462f6947b6e52dc80c6f08858fc4204f8",
-  "sourceDigest": "sha256:237bb7218852fe72ca99a0a5649c3030f03a194b1cc3357a1090a8c48c659501",
+  "sourceRevision": "e85a56ac4a31c3f335b56d17f483b28b04a7ce5c",
+  "sourceDigest": "sha256:1736a71f15a19291a23e8f7b776fd9cd1536b9b1886a4d4b3254c3deffe177a9",
   "toolDigest": "sha256:e5f6937ec3396f886d0393bd08b5cb289a16eb4c80ff2c34c253b9a87609d67b",
-  "generatedAt": "2026-12-05T05:37:21.267Z",
+  "generatedAt": "2026-12-05T05:56:35.906Z",
   "caseId": "apgv/boundary/v1/evidence-digest",
   "allowedRoots": [
     "Release",
@@ -161,6 +161,7 @@
       "name": "@sage/harness-harnix",
       "path": "packages/harness-harnix",
       "dependencies": [
+        "@harnix/tools-web",
         "@sage/agent-contracts",
         "@sage/agent-lib",
         "harnix"
@@ -169,6 +170,11 @@
         "@sage/agent-runtime-conformance"
       ],
       "resolved": [
+        {
+          "name": "@harnix/tools-web",
+          "kind": "production",
+          "resolvedPath": null
+        },
         {
           "name": "@sage/agent-contracts",
           "kind": "production",
@@ -224,5 +230,5 @@
   "violations": [],
   "shortestViolationChain": null,
   "status": "PASS",
-  "contentDigest": "sha256:8bcf5bd63df05d2fb95ebd58b22370d13c1f410404f5535ac428a3e699c7d157"
+  "contentDigest": "sha256:57177d9977bc5f6f73ed3ba4e2d36d45bd60eeaefc59faac0ffb0241dd5a010d"
 }

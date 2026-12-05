@@ -6,6 +6,7 @@
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "scripts": { "clean": "rm -rf dist", "typecheck": "tsc -p tsconfig.json --noEmit", "build": "tsc -p tsconfig.json" },
   "dependencies": {
+    "@harnix/tools-web": "file:../../vendor/harnix/harnix-tools-web.tgz",
     "@sage/agent-contracts": "workspace:*",
     "@sage/agent-lib": "workspace:*",
     "harnix": "file:../../vendor/harnix/harnix.tgz"

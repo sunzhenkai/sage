@@ -143,4 +143,36 @@ describe('ssh-targets API', () => {
     });
     expect(badAlias.statusCode).toBe(400);
   });
+
+  it('preserves customChecks and knownHostEntry when toggling enabled', async () => {
+    const { store } = createMemorySshStore();
+    const app = Fastify();
+    registerSshTargetsRoutes(app, {
+      tenantId: 'tenant-local',
+      store,
+      authenticator: { authenticateRequest: () => ({ principalId: 'u-1', tenantId: 'tenant-local' }) },
+    });
+
+    await app.inject({
+      method: 'PUT',
+      url: '/v1/ssh-targets/node-b',
+      payload: {
+        host: 'node-b.example.com',
+        username: 'readonly',
+        knownHostEntry: 'node-b.example.com ssh-ed25519 AAAA',
+        customChecks: { disk: 'df -h' },
+        enabled: true,
+      },
+    });
+
+    const toggled = await app.inject({
+      method: 'PUT',
+      url: '/v1/ssh-targets/node-b',
+      payload: { host: 'node-b.example.com', username: 'readonly', enabled: false },
+    });
+    expect(toggled.statusCode).toBe(200);
+    expect(toggled.json().enabled).toBe(false);
+    expect(toggled.json().hasKnownHostEntry).toBe(true);
+    expect(toggled.json().customCheckNames).toEqual(['disk']);
+  });
 });

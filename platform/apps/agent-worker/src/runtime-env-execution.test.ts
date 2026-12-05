@@ -701,4 +701,116 @@ describe('S2 worker runtime-env execution', () => {
     expect(capturedToolNames).toEqual(['notify_send']);
     expect(deliveries).toEqual([{ triggerKind: 'lifecycle', status: 'failed', channelId: 'hela-ops' }]);
   });
+
+  it('wires Vault-backed web_search/web_fetch when capability://web-tools/v1 is bound', async () => {
+    const secretBackend = new LocalAesGcmSecretBackend([randomBytes(32)]);
+    const sealed = secretBackend.seal('ds-vault-key');
+    const commitStore: TaskCommitStore = {
+      claimSlice: async (): Promise<SliceClaim> => ({ status: 'claimed' }),
+      commitSlice: async () => undefined,
+      markEffectUnknown: async () => undefined,
+      markSliceFailed: async () => undefined,
+      cancelSlice: async () => undefined,
+    };
+    const outputStore: TaskRunOutputStore = {
+      writeRunOutput: async () => ({ status: 'stored' }),
+      getRunOutput: async () => undefined,
+    };
+
+    let capturedToolNames: string[] = [];
+    const activities = createAgentTaskActivities({
+      secretBackend,
+      store: commitStore,
+      projectionStore: { writeProjection: async () => undefined },
+      outputStore,
+      inputResolver: { resolve: async () => 'Web search' },
+      vaultSecrets: {
+        getVaultSecretValue: async (_t, name) =>
+          name === 'DEEPSEEK_API_KEY' ? { ...sealed, updatedAt: '2026-12-05T00:00:00Z' } : undefined,
+      },
+      providerConnections: {
+        listProviderConnections: async () => [
+          {
+            tenantId: 'tenant-local',
+            id: 'conn-1',
+            name: 'OpenAI',
+            source: 'user',
+            adapterKind: 'openai-compatible',
+            baseUrl: 'https://api.example.invalid/v1',
+            modelId: 'gpt-4o',
+            enabled: true,
+            credentialPresent: true,
+            createdAt: '2026-12-05T00:00:00Z',
+            updatedAt: '2026-12-05T00:00:00Z',
+          },
+        ],
+        getProviderConnection: async () => ({
+          tenantId: 'tenant-local',
+          id: 'conn-1',
+          name: 'OpenAI',
+          source: 'user',
+          adapterKind: 'openai-compatible',
+          baseUrl: 'https://api.example.invalid/v1',
+          modelId: 'gpt-4o',
+          enabled: true,
+          credentialPresent: true,
+          createdAt: '2026-12-05T00:00:00Z',
+          updatedAt: '2026-12-05T00:00:00Z',
+        }),
+        getProviderCredential: async () => ({ ...secretBackend.seal('test-key'), updatedAt: '2026-12-05T00:00:00Z' }),
+      } as unknown as NonNullable<Parameters<typeof createAgentTaskActivities>[0]['providerConnections']>,
+      standaloneInputReader: {
+        getStandaloneTaskInput: async (tenantId, taskId) => ({
+          tenantId,
+          taskId,
+          title: 'Web tools check',
+          prompt: 'Web search',
+          resolvedSnapshot: {
+            schemaVersion: 'RuntimeEnvSnapshot.v1',
+            harness: { kind: 'native' },
+            provider: { connectionId: 'conn-1', modelId: 'gpt-4o' },
+            skillSlugs: [],
+            mcpServerIds: [],
+            vaultSecretNames: ['DEEPSEEK_API_KEY'],
+            notify: { channelIds: [], onEvents: [], enableAgentTool: false, maxAgentAlerts: 5 },
+            capabilities: ['capability://web-tools/v1'],
+            envVars: {},
+            executionPolicy: {},
+          },
+          createdAt: '2026-12-05T00:00:00Z',
+        }),
+      },
+      liveClientFactory: (route, _mode, _max, _caps, _onProgress, _validate, harnixOptions) => {
+        capturedToolNames = (harnixOptions?.extraTools ?? []).map((t) => t.name);
+        return createLivePackageAgentClient({
+          route: route ?? { adapterKind: 'anthropic', baseUrl: 'https://example.invalid', modelId: 'test', apiKey: 'k' },
+          kind: 'native',
+          ...(harnixOptions?.extraTools
+            ? {
+                tools: harnixOptions.extraTools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })),
+                executeTool: async () => ({ content: '{}', isError: false }),
+              }
+            : {}),
+          invoker: async () => ({ text: 'ok', tokens: 2, done: true }),
+        });
+      },
+    });
+
+    const env = new MockActivityEnvironment();
+    const input: ExecuteAgentSliceInput = {
+      schemaVersion: '1',
+      taskType: 'sage.agent-task.v1',
+      taskId: 'adhoc-web-1',
+      tenantId: 'tenant-local',
+      workflowId: 'wf-w1',
+      targetId: 'sage-dev-single',
+      attempt: 1,
+      sliceNumber: 1,
+      inputRef: 'task-input://standalone/tenant-local/adhoc-web-1',
+      limits: { maxTurns: 4, maxToolCalls: 8, maxTokens: 4000, timeoutMs: 30_000 },
+    };
+    const res: AgentSliceResult = await env.run(activities.executeAgentSlice, input);
+    expect(res.outcome).toBe('committed');
+    expect(capturedToolNames).toEqual(['web_search', 'web_fetch']);
+  });
 });

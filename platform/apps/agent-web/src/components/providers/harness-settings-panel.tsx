@@ -41,6 +41,8 @@ export function HarnessSettingsPanel({
   const [piDraft, setPiDraft] = useState<PiHarnessSettings>(baseSettings.pi);
   const [acpDraft, setAcpDraft] = useState<AcpHarnessSettings>(baseSettings.acp);
   const [acpAgentsText, setAcpAgentsText] = useState<string>(() => JSON.stringify(baseSettings.acp.agents, null, 2));
+  const [acpEditMode, setAcpEditMode] = useState<'structured' | 'json'>('structured');
+  const [newAcpAgentId, setNewAcpAgentId] = useState('');
   const [acpJsonError, setAcpJsonError] = useState<string | undefined>();
   const [savedNotice, setSavedNotice] = useState(false);
   const [checkResult, setCheckResult] = useState<HarnessHealthCheckResult | undefined>();
@@ -79,7 +81,17 @@ export function HarnessSettingsPanel({
     onSuccess: (res) => setCheckResult(res),
   });
 
+  const updateAcpAgents = (nextAgents: Record<string, AcpAgentEntry>) => {
+    setAcpDraft({ ...acpDraft, agents: nextAgents });
+    setAcpAgentsText(JSON.stringify(nextAgents, null, 2));
+    setAcpJsonError(undefined);
+  };
+
   const buildCurrentAcpDraft = (): AcpHarnessSettings | undefined => {
+    if (acpEditMode === 'structured') {
+      setAcpJsonError(undefined);
+      return acpDraft;
+    }
     try {
       const parsed = JSON.parse(acpAgentsText) as Record<string, AcpAgentEntry>;
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -341,12 +353,154 @@ export function HarnessSettingsPanel({
             />
           </SettingsRow>
           <SettingsRow label={t('providers.harness.acpAgentsJsonLabel')}>
-            <Textarea
-              rows={6}
-              className="font-mono text-[12px]"
-              value={acpAgentsText}
-              onChange={(e) => setAcpAgentsText(e.target.value)}
-            />
+            <div className="space-y-2">
+              <div className="flex gap-1.5">
+                <Button
+                  size="sm"
+                  variant={acpEditMode === 'structured' ? 'secondary' : 'ghost'}
+                  onClick={() => {
+                    if (acpEditMode === 'json') {
+                      const parsed = buildCurrentAcpDraft();
+                      if (parsed) setAcpDraft(parsed);
+                    }
+                    setAcpEditMode('structured');
+                  }}
+                >
+                  {t('providers.harness.acpStructured')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant={acpEditMode === 'json' ? 'secondary' : 'ghost'}
+                  onClick={() => {
+                    setAcpAgentsText(JSON.stringify(acpDraft.agents, null, 2));
+                    setAcpEditMode('json');
+                  }}
+                >
+                  {t('providers.harness.acpJsonMode')}
+                </Button>
+              </div>
+              {acpEditMode === 'json' ? (
+                <Textarea
+                  rows={6}
+                  className="font-mono text-[12px]"
+                  value={acpAgentsText}
+                  onChange={(e) => setAcpAgentsText(e.target.value)}
+                />
+              ) : (
+                <div className="space-y-2">
+                  {Object.values(acpDraft.agents).map((agent) => (
+                    <div key={agent.id} className="space-y-2 rounded-md border border-line p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[12px] font-medium text-fg">{agent.id}</span>
+                        <div className="flex items-center gap-2">
+                          <Switch
+                            checked={agent.enabled}
+                            label={agent.id}
+                            onChange={(checked) =>
+                              updateAcpAgents({
+                                ...acpDraft.agents,
+                                [agent.id]: { ...agent, enabled: checked },
+                              })
+                            }
+                          />
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              const next = { ...acpDraft.agents };
+                              delete next[agent.id];
+                              updateAcpAgents(next);
+                            }}
+                          >
+                            {t('providers.harness.acpRemoveAgent')}
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <Input
+                          placeholder={t('providers.harness.acpCommandPlaceholder')}
+                          value={agent.command}
+                          onChange={(e) =>
+                            updateAcpAgents({
+                              ...acpDraft.agents,
+                              [agent.id]: { ...agent, command: e.target.value },
+                            })
+                          }
+                        />
+                        <Input
+                          placeholder={t('providers.harness.acpArgsPlaceholder')}
+                          value={agent.args.join(' ')}
+                          onChange={(e) =>
+                            updateAcpAgents({
+                              ...acpDraft.agents,
+                              [agent.id]: {
+                                ...agent,
+                                args: e.target.value.split(/\s+/).map((s) => s.trim()).filter(Boolean),
+                              },
+                            })
+                          }
+                        />
+                        <Input
+                          placeholder={t('providers.harness.acpEnvPlaceholder')}
+                          value={agent.envPassthrough.join(', ')}
+                          onChange={(e) =>
+                            updateAcpAgents({
+                              ...acpDraft.agents,
+                              [agent.id]: {
+                                ...agent,
+                                envPassthrough: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                              },
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                  ))}
+                  <div className="flex items-center gap-2">
+                    <Input
+                      placeholder={t('providers.harness.acpAgentIdPlaceholder')}
+                      value={newAcpAgentId}
+                      onChange={(e) => setNewAcpAgentId(e.target.value)}
+                    />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!newAcpAgentId.trim() || Boolean(acpDraft.agents[newAcpAgentId.trim()])}
+                      onClick={() => {
+                        const id = newAcpAgentId.trim();
+                        if (!id) return;
+                        updateAcpAgents({
+                          ...acpDraft.agents,
+                          [id]: {
+                            id,
+                            name: id,
+                            enabled: true,
+                            command: id,
+                            args: [],
+                            envPassthrough: [],
+                            cwdPolicy: 'workspace',
+                            initTimeoutMs: 15_000,
+                            promptTimeoutMs: 120_000,
+                            idleTimeoutMs: 300_000,
+                            permission: {
+                              mode: 'auto',
+                              allowRead: true,
+                              allowSearch: true,
+                              allowFetch: true,
+                              allowWrite: false,
+                              allowExecute: false,
+                            },
+                          },
+                        });
+                        setNewAcpAgentId('');
+                      }}
+                    >
+                      {t('providers.harness.acpAddAgent')}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
           </SettingsRow>
           {acpAgentsStatus && acpAgentsStatus.length > 0 ? (
             <SettingsRow label={t('providers.harness.acpEnvStatusLabel')}>

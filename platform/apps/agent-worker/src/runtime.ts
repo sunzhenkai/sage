@@ -8,7 +8,9 @@ import {
   CHAT_SLICE_SYSTEM_PROMPT,
   createLivePackageAgentClient,
   createLocalKernelComposition,
+  createWebCapabilityTools,
   PACKAGE_RUN_SYSTEM_PROMPT,
+  WEB_TOOLS_CAPABILITY_REF,
   type HarnixSettings,
   type HarnessKind,
   type HarnessPermissionMode,
@@ -224,11 +226,21 @@ export async function createWorkerRuntime(config = readWorkerRuntimeConfig()): P
         },
       },
     });
+    const webToolsApiKey = process.env.SAGE_WEB_TOOLS_API_KEY ?? process.env.DEEPSEEK_API_KEY ?? '';
+    const webToolsBindings = webToolsApiKey
+      ? createWebCapabilityTools({
+          apiKey: webToolsApiKey,
+          ...(process.env.SAGE_WEB_TOOLS_BASE_URL ? { baseUrl: process.env.SAGE_WEB_TOOLS_BASE_URL } : {}),
+        })
+      : [];
     const resolveCapabilityBundle = (capabilityRefs?: readonly string[]): { readonly tools: readonly LiveProviderToolSpec[]; readonly executeTool: LiveProviderToolExecutor } | undefined => {
       if (capabilityRefs === undefined || capabilityRefs.length === 0) return undefined;
       const selected: RuntimeToolBinding[] = [];
       if (capabilityRefs.includes(NET_PROBE_CAPABILITY_REF)) selected.push(...netProbeBindings);
       if (capabilityRefs.includes(SSH_INSPECT_CAPABILITY_REF)) selected.push(...sshInspectBindings);
+      if (capabilityRefs.includes(WEB_TOOLS_CAPABILITY_REF) && webToolsBindings.length > 0) {
+        selected.push(...(webToolsBindings as unknown as RuntimeToolBinding[]));
+      }
       if (selected.length === 0) return undefined;
       const byName = new Map<string, RuntimeToolBinding>(selected.map((tool) => [tool.name, tool]));
       const tools: LiveProviderToolSpec[] = selected.map((tool) => ({
@@ -252,7 +264,9 @@ export async function createWorkerRuntime(config = readWorkerRuntimeConfig()): P
         providerConnections: tasks,
         secretBackend,
         hasRuntimeTools: (capabilityRefs) =>
-          capabilityRefs.includes(NET_PROBE_CAPABILITY_REF) || capabilityRefs.includes(SSH_INSPECT_CAPABILITY_REF),
+          capabilityRefs.includes(NET_PROBE_CAPABILITY_REF) ||
+          capabilityRefs.includes(SSH_INSPECT_CAPABILITY_REF) ||
+          (capabilityRefs.includes(WEB_TOOLS_CAPABILITY_REF) && webToolsBindings.length > 0),
         liveClientFactory: (
           route: LiveProviderRoute | undefined,
           mode: 'package' | 'chat',

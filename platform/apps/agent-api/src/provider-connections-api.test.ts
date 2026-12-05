@@ -313,4 +313,36 @@ describe('deployment-env bootstrap', () => {
     }, 'tenant-local')).toBe('skipped');
     expect(await fresh.listProviderConnections('tenant-local')).toHaveLength(0);
   });
+
+  it('supports toggling enabled state via PUT /v1/provider-connections/:id', async () => {
+    const store = new FakeRegistryStore();
+    const backend = backendWithKey();
+    const app = Fastify();
+    registerProviderConnectionRoutes(app, {
+      tenantId: 'tenant-local',
+      store,
+      secretBackend: backend,
+      authenticator: { authenticateRequest: () => ({ principalId: 'u-1', tenantId: 'tenant-local' }) },
+    });
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/v1/provider-connections',
+      payload: {
+        name: 'Conn',
+        adapterKind: 'openai-compatible',
+        baseUrl: 'https://api.example.com/v1',
+        modelId: 'gpt-4o',
+        apiKey: 'k-1',
+      },
+    });
+    const id = created.json().connection.id;
+    const disabled = await app.inject({
+      method: 'PUT',
+      url: `/v1/provider-connections/${id}`,
+      payload: { enabled: false },
+    });
+    expect(disabled.statusCode).toBe(200);
+    expect(disabled.json().connection.enabled).toBe(false);
+  });
 });

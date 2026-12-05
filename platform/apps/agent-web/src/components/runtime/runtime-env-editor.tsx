@@ -5,6 +5,12 @@ import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import type { RuntimeHarnessKind, RuntimeNotifyLifecycleEvent, RuntimePermissionMode, TaskRuntimeEnvInput } from '@/lib/types';
 
+const BUILTIN_CAPABILITIES = [
+  'capability://net-probe-readonly/v1',
+  'capability://ssh-readonly-inspect/v1',
+  'capability://web-tools/v1',
+] as const;
+
 const splitCsv = (raw: string): string[] =>
   raw.split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -37,11 +43,13 @@ export function RuntimeEnvEditor({
   const skillsQuery = useQuery({ queryKey: ['runtime-skills'], queryFn: api.skills.list });
   const mcpQuery = useQuery({ queryKey: ['runtime-mcp-servers'], queryFn: api.mcpServers.list });
   const notifyQuery = useQuery({ queryKey: ['runtime-notify-channels'], queryFn: api.notify.listChannels });
+  const vaultQuery = useQuery({ queryKey: ['vault', 'secrets'], queryFn: api.vault.list });
   const profiles = profilesQuery.data?.items ?? [];
   const connections = connectionsQuery.data?.connections ?? [];
   const availableSkills = (skillsQuery.data?.items ?? []).filter((s) => s.enabled);
   const availableMcpServers = (mcpQuery.data?.items ?? []).filter((m) => m.enabled);
   const availableNotifyChannels = (notifyQuery.data?.items ?? []).filter((c) => c.enabled);
+  const availableVaultSecrets = vaultQuery.data?.items ?? [];
 
   const update = (patch: { [K in keyof TaskRuntimeEnvInput]?: TaskRuntimeEnvInput[K] | undefined }) => {
     const next: Record<string, unknown> = { ...value };
@@ -214,6 +222,56 @@ export function RuntimeEnvEditor({
                   }`}
                 >
                   {server.name} ({server.id})
+                </button>
+              );
+            })}
+          </div>
+        </Field>
+      ) : null}
+
+      <Field label={t('runtimeEnv.capabilitiesLabel')}>
+        <div className="flex flex-wrap gap-1.5">
+          {BUILTIN_CAPABILITIES.map((capRef) => {
+            const selected = (value.capabilities ?? []).includes(capRef);
+            return (
+              <button
+                key={capRef}
+                type="button"
+                onClick={() => {
+                  const current = value.capabilities ?? [];
+                  const next = selected ? current.filter((c) => c !== capRef) : [...current, capRef];
+                  update({ capabilities: next.length ? next : undefined });
+                }}
+                className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                  selected ? 'border-accent bg-accent-tint text-accent-ink' : 'border-line text-muted hover:text-ink'
+                }`}
+              >
+                {capRef.replace('capability://', '').replace('/v1', '')}
+              </button>
+            );
+          })}
+        </div>
+      </Field>
+
+      {availableVaultSecrets.length > 0 ? (
+        <Field label={t('runtimeEnv.vaultSecretsLabel')}>
+          <div className="flex flex-wrap gap-1.5">
+            {availableVaultSecrets.map((secret) => {
+              const selected = (value.vaultSecretNames ?? []).includes(secret.name);
+              return (
+                <button
+                  key={secret.name}
+                  type="button"
+                  onClick={() => {
+                    const current = value.vaultSecretNames ?? [];
+                    const next = selected ? current.filter((n) => n !== secret.name) : [...current, secret.name];
+                    update({ vaultSecretNames: next.length ? next : undefined });
+                  }}
+                  className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                    selected ? 'border-accent bg-accent-tint text-accent-ink' : 'border-line text-muted hover:text-ink'
+                  }`}
+                >
+                  {secret.name}
                 </button>
               );
             })}

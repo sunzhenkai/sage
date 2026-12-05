@@ -266,6 +266,39 @@ export function registerSchedulesRoutes(app: FastifyInstance, options: RegisterS
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return sendError(reply, 400, 'SCHEDULE_RULE_INVALID', 'body must be an object');
     }
+    let currentRecord = record;
+    const nextDisplayName = typeof body['displayName'] === 'string' ? body['displayName'].trim() : undefined;
+    const rawParams = body['params'];
+    if (nextDisplayName !== undefined || rawParams !== undefined) {
+      let nextParams = currentRecord.definition.invocation.params;
+      if (rawParams !== undefined) {
+        if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) {
+          return sendError(reply, 400, 'SCHEDULE_RULE_INVALID', 'params must be a string/number map');
+        }
+        const clean: Record<string, string | number> = {};
+        for (const [k, v] of Object.entries(rawParams as Record<string, unknown>)) {
+          if (typeof v !== 'string' && typeof v !== 'number') {
+            return sendError(reply, 400, 'SCHEDULE_RULE_INVALID', `params.${k} must be a string or number`);
+          }
+          clean[k] = v;
+        }
+        nextParams = clean;
+      }
+      currentRecord = {
+        ...currentRecord,
+        definition: {
+          ...currentRecord.definition,
+          ...(nextDisplayName ? { displayName: nextDisplayName } : {}),
+          invocation: {
+            ...currentRecord.definition.invocation,
+            ...(nextParams ? { params: nextParams } : {}),
+          },
+        },
+        revision: currentRecord.revision + 1,
+        updatedAtMs: now().getTime(),
+      };
+      await options.store.replaceRecord(currentRecord);
+    }
     const rawRuntimeEnv = body['runtimeEnv'];
     if (rawRuntimeEnv !== undefined && options.scheduleBindings !== undefined) {
       const parsed = parseTaskRuntimeEnvInput(rawRuntimeEnv);
@@ -285,7 +318,7 @@ export function registerSchedulesRoutes(app: FastifyInstance, options: RegisterS
         now().toISOString()
       );
     }
-    const snapshot = await toApiSnapshot(record, options.adapter);
+    const snapshot = await toApiSnapshot(currentRecord, options.adapter);
     const binding = options.scheduleBindings ? await options.scheduleBindings.getScheduleRuntimeBinding(options.tenantId, ref.scheduleId) : undefined;
     return reply.code(200).send({ ...snapshot, ...(binding ? { runtimeEnv: binding } : {}) });
   });

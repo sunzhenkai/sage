@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Check, Copy, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/layout/app-shell';
 import { CardRow, PageContent, PageDescription, Quiet, Section, SegmentedTabs, SettingsGroup, SettingsRow } from '@/components/layout/page';
@@ -12,6 +12,7 @@ import { Pill } from '@/components/ui/list';
 import { ErrorState, Loading, Mono } from '@/components/ui/misc';
 import { HarnessSettingsPanel } from '@/components/providers/harness-settings-panel';
 import { StatusIcon, statusLabelKey } from '@/components/ui/status';
+import { Switch } from '@/components/ui/switch';
 import { ChartCard, Legend, StackedBars, useChartTheme } from '@/components/charts';
 import { api } from '@/lib/api';
 import { errorDisplay } from '@/lib/error-message';
@@ -34,7 +35,15 @@ export function ProvidersPage() {
   const catalog = useQuery({ queryKey: ['providers', 'catalog'], queryFn: api.providers.catalogStatus });
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['providers'] });
   const setDefault = useMutation({ mutationFn: api.providers.updateSettings, onSuccess: invalidate });
+  const toggleEnabled = useMutation({
+    mutationFn: (c: ProviderConnection) => api.providers.update(c.id, { enabled: !c.enabled }),
+    onSuccess: invalidate,
+  });
   const remove = useMutation({ mutationFn: api.providers.remove, onSuccess: invalidate });
+  const syncCatalog = useMutation({
+    mutationFn: api.providers.syncCatalog,
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['providers', 'catalog'] }),
+  });
   const defaultId = settings.data?.providerConnectionId;
   const items = connections.data?.connections ?? [];
   const defaultConnection = items.find((c) => c.id === defaultId);
@@ -52,7 +61,7 @@ export function ProvidersPage() {
             <ConnectionForm key={editing?.id ?? seed?.id ?? 'create'} catalog={catalog.data} seed={editing ?? seed} editing={editing !== undefined} onDone={() => { closeEditor(); invalidate(); }} />
           </DialogContent>
         </Dialog>
-        {setDefault.error ? <ErrorState error={setDefault.error} /> : remove.error ? <ErrorState error={remove.error} /> : null}
+        {setDefault.error ? <ErrorState error={setDefault.error} /> : toggleEnabled.error ? <ErrorState error={toggleEnabled.error} /> : remove.error ? <ErrorState error={remove.error} /> : null}
 
         <SettingsGroup title={t('providers.connections.title')} description={t('providers.connections.configured', { count: items.length })}>
           {connections.isLoading ? <Loading rows={3} /> : connections.error ? <ErrorState error={connections.error} /> : !items.length ? <SettingsRow label={t('providers.connections.empty')} description={t('providers.connections.emptyHint')} /> : items.map((c) => (
@@ -63,7 +72,8 @@ export function ProvidersPage() {
                 <div className="mt-0.5 truncate text-[12px] text-muted">{c.providerName !== undefined ? `${c.providerName} · ` : ''}<Mono>{c.modelId}</Mono>{extraModels(c.modelId, c.models).length > 0 ? <span title={extraModels(c.modelId, c.models).join(', ')}> {t('providers.connections.moreModels', { count: extraModels(c.modelId, c.models).length })}</span> : null} · {c.adapterKind} · {c.baseUrl}</div>
               </div>
               <span className="text-[12px] text-faint">{relativeTime(c.updatedAt)}</span>
-              <span className="flex w-[6rem] justify-end gap-0.5">
+              <span className="flex items-center justify-end gap-1">
+                {c.source === 'user' ? <Switch checked={c.enabled} label={c.name} onChange={() => toggleEnabled.mutate(c)} /> : null}
                 {c.source === 'user' ? <Button size="icon-sm" variant="ghost" title={t('providers.connections.edit')} aria-label={t('providers.connections.edit')} onClick={() => { setSeed(undefined); setEditing(c); setOpen(true); }}><Pencil /></Button> : null}
                 <Button size="icon-sm" variant="ghost" title={t('providers.connections.copy')} aria-label={t('providers.connections.copy')} onClick={() => { setEditing(undefined); setSeed({ ...c, name: t('providers.connections.copyName', { name: c.name }) }); setOpen(true); }}><Copy /></Button>
                 {c.id !== defaultId ? <Button size="icon-sm" variant="ghost" title={t('providers.connections.makeDefault')} disabled={setDefault.isPending} onClick={() => setDefault.mutate(c.id)}><Check /></Button> : null}
@@ -96,7 +106,16 @@ export function ProvidersPage() {
         </SettingsGroup>
 
         <SettingsGroup title={t('providers.catalog.title')} description={t('providers.catalog.description')}>
-          <SettingsRow label={t('providers.catalog.availability')}>{catalog.data ? <StatusBadge status={catalog.data.availability} /> : null}</SettingsRow>
+          {syncCatalog.error ? <ErrorState error={syncCatalog.error} /> : null}
+          <SettingsRow label={t('providers.catalog.availability')}>
+            <div className="flex items-center gap-2">
+              {catalog.data ? <StatusBadge status={catalog.data.availability} /> : null}
+              <Button size="sm" variant="secondary" disabled={syncCatalog.isPending} onClick={() => syncCatalog.mutate()}>
+                <RefreshCw className={syncCatalog.isPending ? 'animate-spin' : ''} />
+                {syncCatalog.isPending ? t('providers.catalog.syncing') : t('providers.catalog.syncNow')}
+              </Button>
+            </div>
+          </SettingsRow>
           <SettingsRow label={t('providers.catalog.providersModels')}><span className="tabular text-[13px] text-fg-2">{catalog.data?.providerCount ?? '—'} / {catalog.data?.modelCount ?? '—'}</span></SettingsRow>
           <SettingsRow label={t('providers.catalog.lastSync')}><span className="text-[12.5px] text-muted">{formatTime(catalog.data?.lastSuccessAt)}</span></SettingsRow>
           <SettingsRow label={t('providers.catalog.nextSync')}><span className="text-[12.5px] text-muted">{formatTime(catalog.data?.nextSyncAt)}</span></SettingsRow>

@@ -42,6 +42,7 @@ export const en = {
     runtimeMcp: 'MCP Servers',
     runtimeNotifications: 'Notifications',
     runtimeVault: 'Vault',
+    runtimeCapabilities: 'Capabilities',
     settings: 'Settings'
   },
   /** Status vocabulary rendered by more than one page (en keeps the raw enum wording). */
@@ -470,7 +471,11 @@ export const en = {
       occurrence: 'Occurrence',
       error: 'Error',
       detail: 'Detail',
-      rawDefinition: 'Raw definition'
+      rawDefinition: 'Raw definition',
+      edit: 'Edit',
+      editTitle: 'Edit Schedule',
+      displayName: 'Display name',
+      paramsJson: 'Invocation params (JSON)'
     },
     flow: {
       trigger: 'Trigger',
@@ -768,7 +773,15 @@ export const en = {
       checking: 'Checking…',
       chatKindAria: 'Session harness',
       chatAcpAgentAria: 'Session ACP agent',
-      chatAcpLabel: 'ACP: {agent}'
+      chatAcpLabel: 'ACP: {agent}',
+      acpStructured: 'Structured',
+      acpJsonMode: 'JSON',
+      acpAddAgent: 'Add ACP agent',
+      acpAgentIdPlaceholder: 'Agent ID (e.g. codex)',
+      acpCommandPlaceholder: 'Command (e.g. codex)',
+      acpArgsPlaceholder: 'Args (space-separated)',
+      acpEnvPlaceholder: 'Env passthrough (comma-separated)',
+      acpRemoveAgent: 'Remove'
     },
     catalog: {
       title: 'Model catalog',
@@ -776,7 +789,9 @@ export const en = {
       availability: 'Availability',
       providersModels: 'Providers / models',
       lastSync: 'Last sync',
-      nextSync: 'Next sync'
+      nextSync: 'Next sync',
+      syncNow: 'Sync now',
+      syncing: 'Syncing…'
     },
     create: {
       fromCatalog: 'From models.dev',
@@ -952,6 +967,7 @@ export const en = {
       sshPortPlaceholder: 'Port (22)',
       sshUsernamePlaceholder: 'Username',
       sshKeyPlaceholder: 'Private key (PEM / OpenSSH, optional when updating metadata)',
+      sshKnownHostPlaceholder: 'Known host entry (ssh-ed25519 ..., optional)',
       sshCustomChecksPlaceholder: 'Custom read-only checks JSON (optional, e.g. {"app_check":"echo ok"})',
       addOrUpdateTarget: 'Save target',
       credentialSealed: 'Key sealed',
@@ -1293,7 +1309,9 @@ export const en = {
     adhocTitlePlaceholder: 'e.g. Check service status',
     adhocPromptLabel: 'Prompt',
     adhocPromptPlaceholder: 'Describe what the agent should execute...',
-    adhocSubmit: 'Run task'
+    adhocSubmit: 'Run task',
+    capabilitiesLabel: 'Capabilities',
+    vaultSecretsLabel: 'Vault secrets'
   },
   skills: {
     title: 'Skills',
@@ -1377,5 +1395,13 @@ export const en = {
     eventsLabel: 'Notify on events',
     enableAgentToolLabel: 'Allow agent notify_send tool',
     maxAgentAlertsLabel: 'Max agent alerts per run'
+  },
+  capabilitiesPage: {
+    title: 'Capabilities',
+    subtitle: 'Manage built-in runtime capabilities: network probe allowlist, read-only SSH targets, and DeepSeek web tools.',
+    webToolsTitle: 'Web search & fetch tools',
+    webToolsDescription: 'Provides web_search and web_fetch tools backed by @harnix/tools-web when attached to a task or profile.',
+    webToolsRef: 'Capability URI',
+    webToolsVaultHint: 'Bind Vault secret DEEPSEEK_API_KEY (or SAGE_WEB_TOOLS_API_KEY) to authorize outbound DeepSeek web requests.'
   }
 } as const;

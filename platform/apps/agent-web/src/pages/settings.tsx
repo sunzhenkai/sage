@@ -34,7 +34,7 @@ type PageId = keyof typeof pages;
 
 const groups: { label: string; items: SettingsNavItem[] }[] = [
   { label: 'settings.groups.preferences', items: [{ to: '/settings/appearance', label: 'settings.nav.appearance', icon: Palette }, { to: '/settings/shortcuts', label: 'settings.nav.shortcuts', icon: Keyboard }] },
-  { label: 'settings.groups.system', items: [{ to: '/settings/general', label: 'settings.nav.connection', icon: Server }, { to: '/settings/mcp', label: 'settings.nav.mcp', icon: RadioTower }, { to: '/settings/capabilities', label: 'settings.nav.capabilities', icon: ShieldCheck }, { to: '/providers', label: 'nav.providers', icon: Plug, external: true }, { to: '/settings/status', label: 'settings.nav.status', icon: Activity }, { to: '/settings/api-stats', label: 'settings.nav.apiStats', icon: BarChart3 }, { to: '/settings/developer', label: 'settings.nav.developer', icon: Code2 }] }
+  { label: 'settings.groups.system', items: [{ to: '/settings/general', label: 'settings.nav.connection', icon: Server }, { to: '/settings/mcp', label: 'settings.nav.mcp', icon: RadioTower }, { to: '/runtime/capabilities', label: 'nav.runtimeCapabilities', icon: ShieldCheck, external: true }, { to: '/providers', label: 'nav.providers', icon: Plug, external: true }, { to: '/settings/status', label: 'settings.nav.status', icon: Activity }, { to: '/settings/api-stats', label: 'settings.nav.apiStats', icon: BarChart3 }, { to: '/settings/developer', label: 'settings.nav.developer', icon: Code2 }] }
 ];
 
 /** `keywords` keeps the original English search terms; `texts` are the rendered (translated) labels. */
@@ -272,7 +272,7 @@ function CapabilitiesSection({ q }: { q: string }) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['net-probe-rules'] })
   });
 
-  const [sshForm, setSshForm] = useState({ alias: '', host: '', port: '22', username: '', privateKey: '', customChecks: '' });
+  const [sshForm, setSshForm] = useState({ alias: '', host: '', port: '22', username: '', knownHostEntry: '', privateKey: '', customChecks: '' });
   const [sshError, setSshError] = useState<string | null>(null);
   const saveSsh = useMutation({
     mutationFn: () => {
@@ -294,13 +294,14 @@ function CapabilitiesSection({ q }: { q: string }) {
         port: Number.isInteger(port) && port >= 1 && port <= 65_535 ? port : 22,
         username: sshForm.username.trim(),
         enabled: true,
+        ...(sshForm.knownHostEntry.trim() ? { knownHostEntry: sshForm.knownHostEntry.trim() } : {}),
         ...(sshForm.privateKey.trim() ? { privateKey: sshForm.privateKey } : {}),
         ...(customChecks ? { customChecks } : {})
       });
     },
     onSuccess: async () => {
       setSshError(null);
-      setSshForm({ alias: '', host: '', port: '22', username: '', privateKey: '', customChecks: '' });
+      setSshForm({ alias: '', host: '', port: '22', username: '', knownHostEntry: '', privateKey: '', customChecks: '' });
       await qc.invalidateQueries({ queryKey: ['ssh-targets'] });
     },
     onError: (err) => setSshError(errorDisplay(err).text)
@@ -379,6 +380,12 @@ function CapabilitiesSection({ q }: { q: string }) {
               <Input placeholder={t('settings.capabilities.sshPortPlaceholder')} value={sshForm.port} onChange={(e) => setSshForm((s) => ({ ...s, port: e.target.value }))} />
               <Input placeholder={t('settings.capabilities.sshUsernamePlaceholder')} value={sshForm.username} onChange={(e) => setSshForm((s) => ({ ...s, username: e.target.value }))} />
             </div>
+            <Input
+              className="mt-2"
+              placeholder={t('settings.capabilities.sshKnownHostPlaceholder')}
+              value={sshForm.knownHostEntry}
+              onChange={(e) => setSshForm((s) => ({ ...s, knownHostEntry: e.target.value }))}
+            />
             <Textarea
               className="mt-2 font-mono text-[12px]"
               rows={3}

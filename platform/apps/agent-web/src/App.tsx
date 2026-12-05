@@ -15,6 +15,7 @@ import { RuntimeSkillsPage } from './pages/runtime-skills';
 import { RuntimeMcpPage } from './pages/runtime-mcp';
 import { RuntimeNotificationsPage } from './pages/runtime-notifications';
 import { RuntimeVaultPage } from './pages/runtime-vault';
+import { RuntimeCapabilitiesPage } from './pages/runtime-capabilities';
 
 export function App() {
   return (
@@ -41,8 +42,10 @@ export function App() {
           <Route path="runtime/mcp" element={<RuntimeMcpPage />} />
           <Route path="runtime/notifications" element={<RuntimeNotificationsPage />} />
           <Route path="runtime/vault" element={<RuntimeVaultPage />} />
+          <Route path="runtime/capabilities" element={<RuntimeCapabilitiesPage />} />
           <Route path="settings/harness" element={<Navigate to="/providers" replace />} />
           <Route path="settings/models" element={<Navigate to="/providers" replace />} />
+          <Route path="settings/capabilities" element={<Navigate to="/runtime/capabilities" replace />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="settings/:section" element={<SettingsPage />} />
           <Route path="*" element={<NotFoundPage />} />

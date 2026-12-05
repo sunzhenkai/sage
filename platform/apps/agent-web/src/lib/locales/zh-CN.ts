@@ -46,6 +46,7 @@ export const zhCN = {
     runtimeMcp: 'MCP 服务',
     runtimeNotifications: '通知告警',
     runtimeVault: '凭据库',
+    runtimeCapabilities: '能力工具',
     settings: '设置'
   },
   /** Status vocabulary rendered by more than one page (en keeps the raw enum wording). */
@@ -474,7 +475,11 @@ export const zhCN = {
       occurrence: '触发记录',
       error: '错误',
       detail: '详情',
-      rawDefinition: '原始定义'
+      rawDefinition: '原始定义',
+      edit: '编辑',
+      editTitle: '编辑定时任务',
+      displayName: '显示名称',
+      paramsJson: '调用参数（JSON）'
     },
     flow: {
       trigger: '触发器',
@@ -772,7 +777,15 @@ export const zhCN = {
       checking: '检测中…',
       chatKindAria: '会话 Harness 实现',
       chatAcpAgentAria: '会话 ACP Agent',
-      chatAcpLabel: 'ACP: {agent}'
+      chatAcpLabel: 'ACP: {agent}',
+      acpStructured: '结构化',
+      acpJsonMode: 'JSON',
+      acpAddAgent: '添加 ACP Agent',
+      acpAgentIdPlaceholder: 'Agent ID（如 codex）',
+      acpCommandPlaceholder: '启动命令（如 codex）',
+      acpArgsPlaceholder: '参数（空格分隔）',
+      acpEnvPlaceholder: '透传环境变量（逗号分隔）',
+      acpRemoveAgent: '移除'
     },
     catalog: {
       title: '模型目录',
@@ -780,7 +793,9 @@ export const zhCN = {
       availability: '可用性',
       providersModels: '供应商 / 模型',
       lastSync: '上次同步',
-      nextSync: '下次同步'
+      nextSync: '下次同步',
+      syncNow: '立即同步',
+      syncing: '同步中…'
     },
     create: {
       fromCatalog: '来自 models.dev',
@@ -956,6 +971,7 @@ export const zhCN = {
       sshPortPlaceholder: '端口（22）',
       sshUsernamePlaceholder: '用户名',
       sshKeyPlaceholder: '私钥（PEM / OpenSSH；仅改元数据时可留空）',
+      sshKnownHostPlaceholder: 'Known host 条目（ssh-ed25519 ...，可选）',
       sshCustomChecksPlaceholder: '自定义只读检查 JSON（可选，如 {"app_check":"echo ok"}）',
       addOrUpdateTarget: '保存目标',
       credentialSealed: '已密封私钥',
@@ -1296,7 +1312,9 @@ export const zhCN = {
     adhocTitlePlaceholder: '例如：巡检服务状态',
     adhocPromptLabel: '任务提示词',
     adhocPromptPlaceholder: '输入希望智能体执行的具体指令…',
-    adhocSubmit: '发起执行'
+    adhocSubmit: '发起执行',
+    capabilitiesLabel: '内置能力工具',
+    vaultSecretsLabel: 'Vault 凭据注入'
   },
   skills: {
     title: '技能库',
@@ -1380,5 +1398,13 @@ export const zhCN = {
     eventsLabel: '生命周期触发事件',
     enableAgentToolLabel: '允许智能体调用 notify_send',
     maxAgentAlertsLabel: '单次运行最大告警次数'
+  },
+  capabilitiesPage: {
+    title: '能力工具',
+    subtitle: '统一管理内置运行时能力：网络探测白名单、只读 SSH 目标与 DeepSeek 网页搜索/抓取工具。',
+    webToolsTitle: '网页搜索与抓取工具',
+    webToolsDescription: '基于 @harnix/tools-web 提供 web_search 与 web_fetch 工具，挂载到任务或模板即可使用。',
+    webToolsRef: '能力 URI',
+    webToolsVaultHint: '在任务或模板中勾选 Vault 凭据 DEEPSEEK_API_KEY（或 SAGE_WEB_TOOLS_API_KEY）即可授权调用。'
   }
 } satisfies DictionaryShape<typeof en>;

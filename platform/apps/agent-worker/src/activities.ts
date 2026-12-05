@@ -24,7 +24,9 @@ import {
 import type { EngineAdapter, KernelEngineResult, KernelInvocationResult, KernelBounds } from '@sage/agent-lib';
 import type { BoundedKernelClient, LocalAgentClient } from '@sage/agent-client';
 import {
+  createWebCapabilityTools,
   normalizeHarnixSettings,
+  WEB_TOOLS_CAPABILITY_REF,
   type HarnixSettings,
   type HarnessKind,
   type HarnessPermissionMode,
@@ -603,6 +605,18 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
             const plaintext = options.secretBackend.open({ ciphertext: sealed.ciphertext, keyVersion: sealed.keyVersion });
             scrubber.register(secretName, plaintext);
             acpEnv[secretName] = plaintext;
+          }
+        }
+        // 若绑定了 capability://web-tools/v1 且在 Vault/acpEnv 注入了 API Key，直接构造 Web 工具
+        if (packageCapabilityRefs.includes(WEB_TOOLS_CAPABILITY_REF) && effectiveHarnessKind !== 'acp') {
+          const webKey = acpEnv['SAGE_WEB_TOOLS_API_KEY'] ?? acpEnv['DEEPSEEK_API_KEY'];
+          if (webKey && webKey.trim().length > 0) {
+            const webBase = acpEnv['SAGE_WEB_TOOLS_BASE_URL'];
+            const webBindings = createWebCapabilityTools({
+              apiKey: webKey.trim(),
+              ...(webBase ? { baseUrl: webBase } : {}),
+            });
+            extraTools.push(...(webBindings as unknown as RuntimeToolBinding[]));
           }
         }
 

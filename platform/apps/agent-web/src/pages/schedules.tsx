@@ -1,6 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BarList, ChartCard, Legend, StackedBars, useChartTheme, type Series } from '@/components/charts';
-import { CalendarClock, Clock, Pause, Play, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { CalendarClock, Clock, Pause, Pencil, Play, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { Crumb, PageHeader } from '@/components/layout/app-shell';
@@ -197,17 +197,86 @@ export function ScheduleDetailPage() {
   const triggers = useQuery({ queryKey: ['schedule', scheduleId, 'triggers'], queryFn: () => api.schedules.triggers(scheduleId, 100), retry: false });
   const action = useMutation({ mutationFn: (a: 'pause' | 'resume') => api.schedules.action(scheduleId, a), onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['schedule', scheduleId] }); } });
   const remove = useMutation({ mutationFn: () => api.schedules.remove(scheduleId), onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['schedules'] }); navigate('/schedules'); } });
+  const [editOpen, setEditOpen] = useState(false);
+  const [editDisplayName, setEditDisplayName] = useState('');
+  const [editParams, setEditParams] = useState('{}');
+  const [editError, setEditError] = useState<string | null>(null);
+  const updateSchedule = useMutation({
+    mutationFn: (body: { displayName?: string; params?: Record<string, string | number> }) =>
+      api.schedules.update(scheduleId, body),
+    onSuccess: () => {
+      setEditOpen(false);
+      setEditError(null);
+      void queryClient.invalidateQueries({ queryKey: ['schedule', scheduleId] });
+      void queryClient.invalidateQueries({ queryKey: ['schedules'] });
+    },
+  });
   const s = schedule.data;
+  const openEdit = () => {
+    if (!s) return;
+    setEditDisplayName(s.definition.displayName ?? '');
+    setEditParams(JSON.stringify(s.definition.invocation.params ?? {}, null, 2));
+    setEditError(null);
+    setEditOpen(true);
+  };
   return (
     <>
       <PageHeader breadcrumb={<Crumb to="/schedules">{t('nav.schedules')}</Crumb>} title={<Mono>{scheduleId}</Mono>}
         meta={s ? <><StatusBadge status={s.state} /><span>{t('schedules.detail.rev', { revision: s.revision })}</span></> : null}
         actions={<>
+          <Button variant="ghost" size="sm" disabled={!s} onClick={openEdit}><Pencil />{t('schedules.detail.edit')}</Button>
           {s?.state === 'PAUSED'
             ? <Button variant="ghost" size="sm" onClick={() => action.mutate('resume')} disabled={action.isPending}><Play />{t('common.resume')}</Button>
             : <Button variant="ghost" size="sm" onClick={() => action.mutate('pause')} disabled={!s || action.isPending}><Pause />{t('common.pause')}</Button>}
           <Button variant="ghost" size="sm" className="hover:text-red" disabled={!s || remove.isPending} onClick={() => { if (confirm(t('schedules.detail.deleteConfirm', { schedule: scheduleId }))) remove.mutate(); }}><Trash2 />{t('common.delete')}</Button>
         </>} />
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent title={t('schedules.detail.editTitle')}>
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              let params: Record<string, string | number> | undefined;
+              try {
+                const parsed = JSON.parse(editParams || '{}') as unknown;
+                if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                  setEditError(t('schedules.form.paramsError'));
+                  return;
+                }
+                const validated: Record<string, string | number> = {};
+                for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+                  if (typeof v !== 'string' && typeof v !== 'number') {
+                    setEditError(t('schedules.form.paramsError'));
+                    return;
+                  }
+                  validated[k] = v;
+                }
+                params = validated;
+              } catch {
+                setEditError(t('schedules.form.paramsError'));
+                return;
+              }
+              setEditError(null);
+              updateSchedule.mutate({
+                ...(editDisplayName.trim() ? { displayName: editDisplayName.trim() } : {}),
+                params,
+              });
+            }}
+          >
+            <Field label={t('schedules.detail.displayName')}>
+              <Input value={editDisplayName} onChange={(e) => setEditDisplayName(e.target.value)} />
+            </Field>
+            <Field label={t('schedules.detail.paramsJson')}>
+              <Textarea rows={4} className="font-mono text-xs" value={editParams} onChange={(e) => setEditParams(e.target.value)} />
+            </Field>
+            {editError || updateSchedule.error ? <ErrorState error={editError ?? updateSchedule.error} /> : null}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setEditOpen(false)}>{t('common.cancel')}</Button>
+              <Button type="submit" disabled={updateSchedule.isPending}>{t('common.save')}</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
       {action.error ? <ErrorState error={action.error} /> : remove.error ? <ErrorState error={remove.error} /> : null}
       <div className="flex min-h-0 flex-1 flex-col">
         {schedule.isLoading ? <Loading /> : schedule.error ? <ErrorState error={schedule.error} /> : s ? (

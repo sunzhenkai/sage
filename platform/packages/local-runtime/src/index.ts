@@ -11,6 +11,10 @@ import {
   probeHarness,
   redactAcpAgents,
   validateHarnixSettings,
+  WEB_TOOLS_CAPABILITY_REF,
+  createWebCapabilityTools,
+  probeDeepSeekTools,
+  DEFAULT_DEEPSEEK_BASE_URL,
   type AcpAgentEntry,
   type AcpAgentPermissionSettings,
   type AcpHarnessSettings,
@@ -131,6 +135,10 @@ export {
   probeHarness,
   redactAcpAgents,
   validateHarnixSettings,
+  WEB_TOOLS_CAPABILITY_REF,
+  createWebCapabilityTools,
+  probeDeepSeekTools,
+  DEFAULT_DEEPSEEK_BASE_URL,
 };
 
 export type {

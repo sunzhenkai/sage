@@ -115,6 +115,7 @@ export const providerConnectionTools: readonly ToolDef[] = [
       apiKey: z.string().optional(),
       providerName: z.string().optional(),
       modelName: z.string().optional(),
+      enabled: z.boolean().optional(),
     },
     build: (a) => ({
       method: 'PUT',
@@ -125,6 +126,7 @@ export const providerConnectionTools: readonly ToolDef[] = [
           apiKey: a.apiKey, providerName: a.providerName, modelName: a.modelName,
         }),
         ...(a.models === undefined ? {} : { models: a.models }),
+        ...(a.enabled === undefined ? {} : { enabled: a.enabled }),
       },
     }),
   },

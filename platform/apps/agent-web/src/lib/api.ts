@@ -207,6 +207,8 @@ export const api = {
     getRuntimeEnv: (id: string) => request<RuntimeBindingRecord>('GET', `/v1/schedules/${enc(id)}/runtime-env`),
     putRuntimeEnv: (id: string, body: { profileId?: string; override: TaskRuntimeEnvInput }) =>
       request<RuntimeBindingRecord>('PUT', `/v1/schedules/${enc(id)}/runtime-env`, { body }),
+    update: (id: string, body: { displayName?: string; params?: Record<string, string | number>; runtimeEnv?: TaskRuntimeEnvInput }) =>
+      request<ScheduleSnapshot>('PUT', `/v1/schedules/${enc(id)}`, { body }),
     action: (id: string, action: 'pause' | 'resume') => request<ScheduleSnapshot>('POST', `/v1/schedules/${enc(id)}/${action}`),
     remove: (id: string) => request<unknown>('DELETE', `/v1/schedules/${enc(id)}`)
   },
@@ -226,6 +228,7 @@ export const api = {
     catalogStatus: () => request<CatalogStatus>('GET', '/v1/provider-catalog/status'),
     catalogProviders: (query: { q?: string; limit?: number; cursor?: string } = {}) => request<CatalogProviderPage>('GET', '/v1/provider-catalog/providers', { query }),
     catalogModels: (query: { providerId?: string; q?: string; status?: string; limit?: number; cursor?: string } = {}) => request<CatalogModelPage>('GET', '/v1/provider-catalog/models', { query }),
+    syncCatalog: () => request<{ syncedAt?: string; status?: string }>('POST', '/v1/provider-catalog/sync'),
     checkConnection: (body: ProviderConnectionCheck) => request<ProviderConnectionCheckResult>('POST', '/v1/provider-catalog/check-connection', { body }),
     connectionModels: (body: ProviderConnectionModelsQuery) => request<ProviderConnectionModelsResult>('POST', '/v1/provider-connections/models', { body })
   },

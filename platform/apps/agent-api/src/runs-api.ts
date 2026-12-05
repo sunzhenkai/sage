@@ -408,6 +408,7 @@ const PACKAGE_SLICE_TIMEOUT_CAP_MS = 300_000;
 const RUNTIME_TOOL_CAPABILITY_REFS = new Set<string>([
   'capability://net-probe-readonly/v1',
   'capability://ssh-readonly-inspect/v1',
+  'capability://web-tools/v1',
 ]);
 function packageRunSliceLimits(budgets?: PackageRunManifestSummary['budgets'], capabilityRefs?: readonly string[]) {
   const hasRuntimeCapability = (capabilityRefs ?? []).some((ref) => RUNTIME_TOOL_CAPABILITY_REFS.has(ref));
