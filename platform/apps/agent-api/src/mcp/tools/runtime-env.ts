@@ -117,3 +117,78 @@ export const runtimeProfileTools: readonly ToolDef[] = [
     }),
   },
 ];
+
+export const runtimeBindingTools: readonly ToolDef[] = [
+  {
+    name: 'app_runtime_env_get',
+    description: 'Get default runtime environment binding for an App.',
+    schema: { appId: z.string().min(1).max(128) },
+    build: (a) => ({ method: 'GET', path: `/v1/apps/${encodeURIComponent(String(a.appId ?? ''))}/runtime-env` }),
+  },
+  {
+    name: 'app_runtime_env_put',
+    description: 'Set default runtime environment binding (profileId and/or override) for an App.',
+    schema: {
+      appId: z.string().min(1).max(128),
+      profileId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
+      override: z.record(z.string(), z.unknown()).optional(),
+    },
+    build: (a) => ({
+      method: 'PUT',
+      path: `/v1/apps/${encodeURIComponent(String(a.appId ?? ''))}/runtime-env`,
+      body: {
+        ...(a.profileId === undefined ? {} : { profileId: a.profileId }),
+        ...(a.override === undefined ? {} : { override: a.override }),
+      },
+    }),
+  },
+  {
+    name: 'app_runtime_env_delete',
+    description: 'Remove default runtime environment binding for an App.',
+    schema: { appId: z.string().min(1).max(128) },
+    build: (a) => ({ method: 'DELETE', path: `/v1/apps/${encodeURIComponent(String(a.appId ?? ''))}/runtime-env` }),
+  },
+  {
+    name: 'schedule_runtime_env_get',
+    description: 'Get runtime environment binding for a Schedule.',
+    schema: { scheduleId: z.string().min(1).max(128) },
+    build: (a) => ({ method: 'GET', path: `/v1/schedules/${encodeURIComponent(String(a.scheduleId ?? ''))}/runtime-env` }),
+  },
+  {
+    name: 'schedule_runtime_env_put',
+    description: 'Set runtime environment binding for a Schedule.',
+    schema: {
+      scheduleId: z.string().min(1).max(128),
+      profileId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
+      override: z.record(z.string(), z.unknown()).optional(),
+    },
+    build: (a) => ({
+      method: 'PUT',
+      path: `/v1/schedules/${encodeURIComponent(String(a.scheduleId ?? ''))}/runtime-env`,
+      body: {
+        ...(a.profileId === undefined ? {} : { profileId: a.profileId }),
+        ...(a.override === undefined ? {} : { override: a.override }),
+      },
+    }),
+  },
+  {
+    name: 'task_create_adhoc',
+    description: 'Create and start a standalone one-off background task with optional runtimeEnv.',
+    schema: {
+      title: z.string().min(1).max(200),
+      prompt: z.string().min(1).max(65_536),
+      taskId: z.string().min(1).max(128).optional(),
+      runtimeEnv: z.record(z.string(), z.unknown()).optional(),
+    },
+    build: (a) => ({
+      method: 'POST',
+      path: '/v1/tasks/adhoc',
+      body: {
+        title: a.title,
+        prompt: a.prompt,
+        ...(a.taskId === undefined ? {} : { taskId: a.taskId }),
+        ...(a.runtimeEnv === undefined ? {} : { runtimeEnv: a.runtimeEnv }),
+      },
+    }),
+  },
+];

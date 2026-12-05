@@ -7,7 +7,9 @@ import {
 } from '@sage/app-contracts';
 import { assertScheduleDefinition, scheduleDefinitionDigest, type ScheduleControlStore, type SchedulePort, type ScheduleRef, type ScheduleSnapshot } from '@sage/platform-ports';
 import type { AuthenticatedPrincipal } from '@sage/app-contracts';
+import type { RuntimeProfileStore, ScheduleRuntimeBindingStore } from '@sage/task-domain';
 import type { AppStatusLookup } from './app-status.js';
+import { parseTaskRuntimeEnvInput } from './runtime-profiles-api.js';
 
 /**
  * /v1/schedules：创建/列表/详情/暂停/恢复/删除/触发历史。
@@ -51,6 +53,8 @@ export interface RegisterSchedulesRoutesOptions {
   readonly audit: ScheduleApiAuditPort;
   /** 创建成功后开通 schedule 预算账户；缺省时跳过（单测可用；本地/生产运行时必注入）。 */
   readonly scheduleAccounts?: ScheduleBudgetAccountPort;
+  readonly scheduleBindings?: ScheduleRuntimeBindingStore;
+  readonly runtimeProfiles?: Pick<RuntimeProfileStore, 'getRuntimeProfile'>;
   readonly now?: () => Date;
 }
 
@@ -96,6 +100,17 @@ export function registerSchedulesRoutes(app: FastifyInstance, options: RegisterS
     const body = request.body as Record<string, unknown> | null;
     const definition = (body ?? {})['definition'];
     const releaseId = (body ?? {})['releaseId'];
+    const rawRuntimeEnv = (body ?? {})['runtimeEnv'];
+    let parsedRuntimeEnv: ReturnType<typeof parseTaskRuntimeEnvInput>['value'];
+    if (rawRuntimeEnv !== undefined) {
+      const parsed = parseTaskRuntimeEnvInput(rawRuntimeEnv);
+      if (parsed.error) return sendError(reply, 400, 'SCHEDULE_RULE_INVALID', `runtimeEnv invalid: ${parsed.error}`);
+      parsedRuntimeEnv = parsed.value;
+      if (parsedRuntimeEnv?.profileId && options.runtimeProfiles) {
+        const prof = await options.runtimeProfiles.getRuntimeProfile(options.tenantId, parsedRuntimeEnv.profileId);
+        if (!prof) return sendError(reply, 404, 'RUNTIME_PROFILE_NOT_FOUND', `Runtime profile '${parsedRuntimeEnv.profileId}' was not found`);
+      }
+    }
     if (!Value.Check(ApiScheduleDefinitionSchema, definition)) return sendError(reply, 400, 'SCHEDULE_RULE_INVALID', 'Schedule definition failed canonical validation');
     if (typeof releaseId !== 'string' || releaseId.length === 0) return sendError(reply, 400, 'SCHEDULE_RULE_INVALID', 'releaseId (binding anchor) is required');
     if (definition.tenantId !== options.tenantId || principal.tenantId !== options.tenantId) return sendError(reply, 403, 'SCHEDULE_FORBIDDEN', 'Schedule tenant mismatch');
@@ -160,6 +175,18 @@ export function registerSchedulesRoutes(app: FastifyInstance, options: RegisterS
     if (stored === 'existing') {
       await options.adapter.remove({ tenantId: options.tenantId, scheduleId: definition.scheduleId }).catch(() => undefined);
       return sendError(reply, 409, 'SCHEDULE_ALREADY_EXISTS', `Schedule ${definition.scheduleId} already exists`);
+    }
+    if (parsedRuntimeEnv !== undefined && options.scheduleBindings !== undefined) {
+      await options.scheduleBindings.upsertScheduleRuntimeBinding(
+        options.tenantId,
+        definition.scheduleId,
+        {
+          ...(parsedRuntimeEnv.profileId === undefined ? {} : { profileId: parsedRuntimeEnv.profileId }),
+          override: parsedRuntimeEnv,
+          updatedBy: principal.principalId,
+        },
+        now().toISOString()
+      );
     }
     await audit(principal, 'CREATED', 'SCHEDULE_CREATED', { schedule_id: definition.scheduleId, release_id: releaseId, strategy: definition.releaseBinding.strategy }, facilitySnapshot.contentDigest);
     const response = await toApiSnapshot(facilitySnapshot, options.adapter);
@@ -227,6 +254,40 @@ export function registerSchedulesRoutes(app: FastifyInstance, options: RegisterS
     await options.store.replaceRecord(deleted);
     await audit(principal, 'DELETED', 'SCHEDULE_DELETED', { schedule_id: ref.scheduleId }, deleted.contentDigest);
     return reply.code(200).send(await toApiSnapshot(deleted, options.adapter));
+  });
+
+  app.put<{ Params: { scheduleId: string }; Body: unknown }>('/v1/schedules/:scheduleId', async (request, reply) => {
+    const principal = await principalFor(request);
+    if (principal === undefined) return sendError(reply, 401, 'SCHEDULE_AUTHENTICATION_REQUIRED', 'Schedule API requires an authenticated principal');
+    const ref: ScheduleRef = { tenantId: options.tenantId, scheduleId: request.params.scheduleId };
+    const record = await options.store.getRecord(ref);
+    if (record === undefined || record.state === 'DELETED') return sendError(reply, 404, 'SCHEDULE_NOT_FOUND', `Schedule ${ref.scheduleId} not found`);
+    const body = request.body as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return sendError(reply, 400, 'SCHEDULE_RULE_INVALID', 'body must be an object');
+    }
+    const rawRuntimeEnv = body['runtimeEnv'];
+    if (rawRuntimeEnv !== undefined && options.scheduleBindings !== undefined) {
+      const parsed = parseTaskRuntimeEnvInput(rawRuntimeEnv);
+      if (parsed.error || !parsed.value) return sendError(reply, 400, 'SCHEDULE_RULE_INVALID', parsed.error ?? 'invalid runtimeEnv');
+      if (parsed.value.profileId && options.runtimeProfiles) {
+        const prof = await options.runtimeProfiles.getRuntimeProfile(options.tenantId, parsed.value.profileId);
+        if (!prof) return sendError(reply, 404, 'RUNTIME_PROFILE_NOT_FOUND', `Runtime profile '${parsed.value.profileId}' was not found`);
+      }
+      await options.scheduleBindings.upsertScheduleRuntimeBinding(
+        options.tenantId,
+        ref.scheduleId,
+        {
+          ...(parsed.value.profileId === undefined ? {} : { profileId: parsed.value.profileId }),
+          override: parsed.value,
+          updatedBy: principal.principalId,
+        },
+        now().toISOString()
+      );
+    }
+    const snapshot = await toApiSnapshot(record, options.adapter);
+    const binding = options.scheduleBindings ? await options.scheduleBindings.getScheduleRuntimeBinding(options.tenantId, ref.scheduleId) : undefined;
+    return reply.code(200).send({ ...snapshot, ...(binding ? { runtimeEnv: binding } : {}) });
   });
 }
 

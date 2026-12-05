@@ -13,12 +13,13 @@ import { StatusPill, toneFor } from '@/components/bui/atoms';
 import { PageContent, PageDescription, Quiet, Section } from '@/components/layout/page';
 import { FlowChip, Flowchart } from '@/components/bui/flowchart';
 import { TaskRows } from '@/components/bui/task-rows';
+import { RuntimeEnvEditor } from '@/components/runtime/runtime-env-editor';
 import { DetailLayout, ListRow, Pill, Property, PropertyGroup, RowId, RowMeta, RowTitle } from '@/components/ui/list';
 import { StatusIcon } from '@/components/ui/status';
 import { api } from '@/lib/api';
 import { useT, type Translator } from '@/lib/i18n';
 import { useSettings } from '@/lib/settings';
-import type { ScheduleDefinition, ScheduleTrigger, ScheduleTriggerEvent } from '@/lib/types';
+import type { ScheduleDefinition, ScheduleTrigger, ScheduleTriggerEvent, TaskRuntimeEnvInput } from '@/lib/types';
 import { formatTime, relativeTime, shortDate } from '@/lib/utils';
 
 function describeTrigger(trigger: ScheduleTrigger, t: Translator): string {
@@ -111,8 +112,9 @@ function CreateScheduleForm({ onDone }: { onDone: (scheduleId: string) => void }
   const releaseList = releases.data?.releases ?? [];
   const selectedRelease = releaseList.find((release) => release.releaseId === form.releaseId);
   const anchor = form.binding === 'FIXED' ? selectedRelease : releaseList[0];
+  const [runtimeEnv, setRuntimeEnv] = useState<TaskRuntimeEnvInput>({});
   const create = useMutation({
-    mutationFn: (input: { definition: ScheduleDefinition; anchorReleaseId: string }) => api.schedules.create(input.definition, input.anchorReleaseId),
+    mutationFn: (input: { definition: ScheduleDefinition; anchorReleaseId: string; runtimeEnv?: TaskRuntimeEnvInput }) => api.schedules.create(input.definition, input.anchorReleaseId, input.runtimeEnv),
     onSuccess: (snapshot) => { void queryClient.invalidateQueries({ queryKey: ['schedules'] }); onDone(snapshot.definition.scheduleId); }
   });
   const submit = (event: React.FormEvent) => {
@@ -132,7 +134,8 @@ function CreateScheduleForm({ onDone }: { onDone: (scheduleId: string) => void }
       budget: { limits: [{ dimension: 'runs', limit: Number(form.runsLimit) }] },
       invocation: { task: form.task, ...(Object.keys(params).length ? { params } : {}) }
     };
-    create.mutate({ definition, anchorReleaseId: anchor.releaseId });
+    const hasRuntimeEnv = Object.keys(runtimeEnv).length > 0;
+    create.mutate({ definition, anchorReleaseId: anchor.releaseId, ...(hasRuntimeEnv ? { runtimeEnv } : {}) });
   };
   return (
     <form onSubmit={submit} className="grid grid-cols-2 gap-3">
@@ -174,6 +177,10 @@ function CreateScheduleForm({ onDone }: { onDone: (scheduleId: string) => void }
       <Field label={t('schedules.form.budgetRunsLimit')}><Input type="number" min={1} required value={form.runsLimit} onChange={set('runsLimit')} /></Field>
       <Field label={t('schedules.form.invocationTask')} hint={t('schedules.form.invocationTaskHint')}><Input required pattern={'^[a-z][a-z0-9\\-]{0,63}$'} value={form.task} onChange={set('task')} /></Field>
       <div className="col-span-2"><Field label={t('schedules.form.invocationParams')}><Textarea rows={3} className="font-mono text-xs" value={form.params} onChange={set('params')} /></Field></div>
+      <div className="col-span-2 rounded-lg border border-line p-3">
+        <div className="mb-2 text-xs font-medium text-ink">{t('runtimeEnv.tab')}</div>
+        <RuntimeEnvEditor value={runtimeEnv} onChange={setRuntimeEnv} />
+      </div>
       <div className="col-span-2 text-[11px] text-muted">{t('schedules.form.tenantPrefix')} <Mono>{settings.tenantId}</Mono> {t('schedules.form.tenantSuffix')}</div>
       {localError || create.error ? <div className="col-span-2"><ErrorState error={localError ?? create.error} /></div> : null}
       <div className="col-span-2 flex justify-end"><Button type="submit" disabled={create.isPending}>{t('schedules.form.submit')}</Button></div>
@@ -245,11 +252,57 @@ export function ScheduleDetailPage() {
                 }))} />
               )}
               </Section>
+              <ScheduleRuntimeEnvSection scheduleId={s.definition.scheduleId} />
               <Section title={t('schedules.detail.rawDefinition')}><JsonView value={s.definition} filename={`${s.definition.scheduleId}.json`} /></Section>
             </PageContent>
           </DetailLayout>
         ) : null}
       </div>
     </>
+  );
+}
+
+function ScheduleRuntimeEnvSection({ scheduleId }: { scheduleId: string }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const binding = useQuery({ queryKey: ['schedule-runtime-env', scheduleId], queryFn: () => api.schedules.getRuntimeEnv(scheduleId) });
+  const [draft, setDraft] = useState<TaskRuntimeEnvInput>({});
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (binding.data) {
+      setDraft({
+        ...(binding.data.profileId ? { profileId: binding.data.profileId } : {}),
+        ...(binding.data.override ?? {}),
+      });
+    }
+  }, [binding.data]);
+
+  const save = useMutation({
+    mutationFn: () => api.schedules.putRuntimeEnv(scheduleId, {
+      ...(draft.profileId ? { profileId: draft.profileId } : {}),
+      override: draft,
+    }),
+    onSuccess: () => {
+      setSaved(true);
+      void queryClient.invalidateQueries({ queryKey: ['schedule-runtime-env', scheduleId] });
+    },
+  });
+
+  return (
+    <Section card padded title={t('runtimeEnv.tab')}>
+      {binding.isLoading ? <Loading rows={3} /> : binding.error ? <ErrorState error={binding.error} /> : (
+        <div className="space-y-4">
+          <RuntimeEnvEditor value={draft} onChange={(next) => { setDraft(next); setSaved(false); }} />
+          {save.error ? <ErrorState error={save.error} /> : null}
+          <div className="flex items-center justify-end gap-3">
+            {saved ? <span className="text-xs text-green">{t('runtimeEnv.saved')}</span> : null}
+            <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
+              {t('runtimeEnv.save')}
+            </Button>
+          </div>
+        </div>
+      )}
+    </Section>
   );
 }

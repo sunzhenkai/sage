@@ -8,6 +8,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { PageHeader, ViewTab } from '@/components/layout/app-shell';
 import { AppList, AppListSkeleton } from '@/components/bui/app-list';
 import { RunReleaseDialog } from '@/components/bui/run-release-dialog';
+import { RuntimeEnvEditor } from '@/components/runtime/runtime-env-editor';
 import { PageContent, Quiet, Section, SubPane } from '@/components/layout/page';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -23,7 +24,7 @@ import { EXAMPLE_APPS, importExampleApp } from '@/lib/example-apps';
 import { errorDisplay } from '@/lib/error-message';
 import { useT } from '@/lib/i18n';
 import { isMock } from '@/lib/mock';
-import type { AppDraft, AppRelease, AppReleaseResult } from '@/lib/types';
+import type { AppDraft, AppRelease, AppReleaseResult, TaskRuntimeEnvInput } from '@/lib/types';
 import { formatTime, relativeTime } from '@/lib/utils';
 
 export function AppsPage() {
@@ -241,7 +242,7 @@ function ImportExampleDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-type DetailTab = 'properties' | 'draft' | 'releases' | 'runs';
+type DetailTab = 'properties' | 'draft' | 'releases' | 'runs' | 'runtime-env';
 
 type DraftChrome = {
   statusLine: string;
@@ -319,6 +320,7 @@ export function AppDetailPage() {
           <ViewTab active={tab === 'draft'} onClick={() => setTab('draft')}>{t('apps.detail.tabs.draft')}</ViewTab>
           <ViewTab active={tab === 'releases'} onClick={() => setTab('releases')}><span className="inline-flex items-center gap-1.5">{t('apps.detail.tabs.releases')}<span className="tabular-nums text-ink-3">{releases.length}</span></span></ViewTab>
           <ViewTab active={tab === 'runs'} onClick={() => setTab('runs')}><span className="inline-flex items-center gap-1.5">{t('apps.detail.tabs.runs')}<span className="tabular-nums text-ink-3">{runs.length}</span></span></ViewTab>
+          <ViewTab active={tab === 'runtime-env'} onClick={() => setTab('runtime-env')}>{t('runtimeEnv.tab')}</ViewTab>
         </> : undefined}
         meta={app.data ? (
           <div className="flex items-center gap-2">
@@ -422,6 +424,7 @@ export function AppDetailPage() {
               </Section>
             )
           ) : null}
+          {tab === 'runtime-env' ? <AppRuntimeEnvPanel appId={appId} /> : null}
         </PageContent>
       ) : null}
       <RunReleaseDialog appId={appId} release={runRelease} manifest={runRelease?.manifest ?? manifest} onClose={() => setRunRelease(undefined)} />
@@ -674,5 +677,51 @@ function DraftPanel({ appId, hasUnpublishedChanges, actionsRef, onChrome }: {
         </>
       ) : null}
     </div>
+  );
+}
+
+function AppRuntimeEnvPanel({ appId }: { appId: string }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const binding = useQuery({ queryKey: ['app-runtime-env', appId], queryFn: () => api.apps.getRuntimeEnv(appId) });
+  const [draft, setDraft] = useState<TaskRuntimeEnvInput>({});
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (binding.data) {
+      setDraft({
+        ...(binding.data.profileId ? { profileId: binding.data.profileId } : {}),
+        ...(binding.data.override ?? {}),
+      });
+    }
+  }, [binding.data]);
+
+  const save = useMutation({
+    mutationFn: () => api.apps.putRuntimeEnv(appId, {
+      ...(draft.profileId ? { profileId: draft.profileId } : {}),
+      override: draft,
+    }),
+    onSuccess: () => {
+      setSaved(true);
+      void queryClient.invalidateQueries({ queryKey: ['app-runtime-env', appId] });
+    },
+  });
+
+  if (binding.isLoading) return <Loading rows={4} />;
+  if (binding.error) return <ErrorState error={binding.error} />;
+
+  return (
+    <Section card padded title={t('runtimeEnv.tab')}>
+      <div className="space-y-4">
+        <RuntimeEnvEditor value={draft} onChange={(next) => { setDraft(next); setSaved(false); }} />
+        {save.error ? <ErrorState error={save.error} /> : null}
+        <div className="flex items-center justify-end gap-3">
+          {saved ? <span className="text-xs text-green">{t('runtimeEnv.saved')}</span> : null}
+          <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
+            <Save />{t('runtimeEnv.save')}
+          </Button>
+        </div>
+      </div>
+    </Section>
   );
 }

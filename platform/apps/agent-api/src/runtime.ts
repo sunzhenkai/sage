@@ -40,6 +40,7 @@ import { bootstrapDeploymentEnvProviderConnection, registerProviderConnectionRou
 import { registerSshTargetsRoutes } from './ssh-targets-api.js';
 import { registerVaultSecretsRoutes } from './vault-secrets-api.js';
 import { registerRuntimeProfilesRoutes } from './runtime-profiles-api.js';
+import { registerRuntimeBindingsRoutes } from './runtime-bindings-api.js';
 import { registerNetProbeRulesRoutes } from './net-probe-rules-api.js';
 import { createRunOutputArtifactResolver } from './run-output-resolver.js';
 import { ApiStatsCollector } from './api-stats/collector.js';
@@ -224,13 +225,23 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
       }
     });
     const authenticator = { authenticate, authenticateRequest: () => config.principal };
+    const runtimeEnvStores = {
+      settingsStore: tasks,
+      providerConnections: tasks,
+      runtimeProfiles: tasks,
+      appBindings: tasks,
+      scheduleBindings: tasks,
+    };
     registerTaskRoutes(app, controller, {
       tenantId: config.tenantId, authenticator, authorizer: { authorize: (principal, operation) =>
         principal.tenantId === config.tenantId && (operation === 'read' || principal.roles.includes('task-operator')) },
       queryStore: tasks, deploymentMode: 'development',
       artifactResolver: createRunOutputArtifactResolver({ tenantId: config.tenantId, lookup: tasks }),
       runLogQuery: new PostgresTaskRunLogQuery({ connectionString: config.postgresUrl }),
-      repairTask: (taskId) => controller.repairProjection(taskId)
+      repairTask: (taskId) => controller.repairProjection(taskId),
+      standaloneInputs: tasks,
+      packageInputs: tasks,
+      runtimeEnvStores,
     });
     // 投影巡检：修复缺失投影，并回收长期未续租的认领。0 表示关闭。
     const reconcileIntervalMs = Number(process.env.SAGE_TASK_RECONCILE_INTERVAL_MS ?? 60_000);
@@ -287,7 +298,8 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
       providerConnections: tasks,
       authenticator,
       deploymentMode: 'local',
-      snapshotConnector: buildSnapshotEgressConnector(process.env[SNAPSHOT_EGRESS_ALLOWLIST_ENV])
+      snapshotConnector: buildSnapshotEgressConnector(process.env[SNAPSHOT_EGRESS_ALLOWLIST_ENV]),
+      runtimeEnvStores,
     });
     // service token 只用于 MCP 外部入口与 dispatcher 内部解析端点。
     // schedules 管理链路是 web→server：当前复用固定开发 principal，后续由用户登录/鉴权接管。
@@ -322,6 +334,8 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
       appStatus: packageStore,
       authenticator,
       scheduleAccounts: scheduleLedger,
+      scheduleBindings: tasks,
+      runtimeProfiles: tasks,
       audit: { append: async (input: { readonly tenantId: string; readonly occurredAt: string; readonly category: 'schedule'; readonly decision: string; readonly reasonCode: string; readonly actorRef: string; readonly correlation: Readonly<Record<string, string | number>>; readonly authorityDigest: string }) => { process.stdout.write(`[schedule-audit] ${JSON.stringify(input)}\n`); } },
     });
     const scheduleDispatchToken = serviceToken;
@@ -398,6 +412,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
     registerNetProbeRulesRoutes(app, { tenantId: config.tenantId, store: tasks, authenticator });
     registerVaultSecretsRoutes(app, { tenantId: config.tenantId, store: tasks, secretBackend, authenticator });
     registerRuntimeProfilesRoutes(app, { tenantId: config.tenantId, store: tasks, settingsStore: tasks, providerConnections: tasks, vaultSecrets: tasks, authenticator });
+    registerRuntimeBindingsRoutes(app, { tenantId: config.tenantId, appBindings: tasks, scheduleBindings: tasks, runtimeProfiles: tasks, authenticator });
     registerProviderCatalogRoutes(app, { service: catalogService, store: catalog, manager: catalogManager, authenticator });
     registerMcpRoutes(app, { serviceToken });
     const apiStatsCollector = new ApiStatsCollector({

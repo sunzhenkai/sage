@@ -145,12 +145,34 @@ export const scheduleTools: readonly ToolDef[] = [
   },
   {
     name: 'schedule_create',
-    description: 'Create a schedule bound to a release.',
+    description: 'Create a schedule bound to a release with optional runtimeEnv.',
     schema: {
       definition: z.unknown().describe('ApiScheduleDefinition payload'),
       releaseId: z.string().min(1),
+      runtimeEnv: z.record(z.string(), z.unknown()).optional(),
     },
-    build: (a) => ({ method: 'POST', path: '/v1/schedules', body: { definition: a.definition, releaseId: a.releaseId } }),
+    build: (a) => ({
+      method: 'POST',
+      path: '/v1/schedules',
+      body: {
+        definition: a.definition,
+        releaseId: a.releaseId,
+        ...(a.runtimeEnv === undefined ? {} : { runtimeEnv: a.runtimeEnv }),
+      },
+    }),
+  },
+  {
+    name: 'schedule_update',
+    description: 'Update a schedule\'s runtimeEnv binding.',
+    schema: {
+      scheduleId: z.string().min(1),
+      runtimeEnv: z.record(z.string(), z.unknown()).optional(),
+    },
+    build: (a) => ({
+      method: 'PUT',
+      path: `/v1/schedules/${encodeURIComponent(String(a.scheduleId ?? ''))}`,
+      body: a.runtimeEnv === undefined ? {} : { runtimeEnv: a.runtimeEnv },
+    }),
   },
   {
     name: 'schedule_get',

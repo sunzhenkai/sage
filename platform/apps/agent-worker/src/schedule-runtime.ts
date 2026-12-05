@@ -2,7 +2,8 @@ import { bundleWorkflowCode, Worker, type NativeConnection, type WorkerStatus } 
 import { WorkflowClient } from '@temporalio/client';
 import { PostgresAgentAuthorityStore, PostgresConsumptionLedger, PostgresScheduleStore } from '@sage/agent-state-postgres';
 import type { AgentTaskSpecStorePort } from '@sage/platform-ports';
-import { TASK_NAMESPACE, TASK_QUEUE, TASK_TARGET, TASK_TYPE } from '@sage/task-domain';
+import { resolveRuntimeEnv, TASK_NAMESPACE, TASK_QUEUE, TASK_TARGET, TASK_TYPE } from '@sage/task-domain';
+import { normalizeHarnixSettings } from '@sage/local-runtime';
 import { buildSnapshotEgressConnector } from '@sage/tool-runtime';
 import { SCHEDULE_DISPATCHER_TASK_QUEUE } from '@sage/temporal-schedules';
 import { createScheduleDispatcherActivities, type DispatcherReleaseResolution, type DispatcherReleaseResolver } from './schedule-activities.js';
@@ -81,6 +82,51 @@ export async function createScheduleDispatcher(config: ScheduleDispatcherConfig,
     },
     auditOutbox: { async append(input) { process.stdout.write(`[schedule-admission-audit] ${JSON.stringify(input.record)}\n`); return 'stored' as const; } },
     writePackageInput: async (record) => { await tasks.writePackageInput(record as never); },
+    resolveRuntimeEnv: async ({ tenantId, scheduleId, appId }) => {
+      const [settings, appBinding, scheduleBinding, defaultProfile] = await Promise.all([
+        tasks.getRunAgentSettings(tenantId),
+        tasks.getAppRuntimeBinding(tenantId, appId),
+        tasks.getScheduleRuntimeBinding(tenantId, scheduleId),
+        tasks.getDefaultRuntimeProfile(tenantId),
+      ]);
+      const profileId = scheduleBinding?.profileId ?? appBinding?.profileId;
+      const profile = profileId ? await tasks.getRuntimeProfile(tenantId, profileId) : defaultProfile;
+      if (!profile && !appBinding && !scheduleBinding) return undefined;
+      let defaultKind: 'native' | 'pi' | 'acp' = 'native';
+      let acpAgentId: string | undefined;
+      let modelId: string | undefined;
+      if (settings?.harnixSettings) {
+        try {
+          const h = normalizeHarnixSettings(settings.harnixSettings);
+          defaultKind = h.defaultKind;
+          if (h.defaultKind === 'acp') acpAgentId = h.acp.defaultAgentId;
+          else modelId = h[h.defaultKind].model;
+        } catch { /* ignore */ }
+      }
+      let snapshot = resolveRuntimeEnv({
+        globalDefaults: {
+          harnessKind: defaultKind,
+          ...(acpAgentId ? { acpAgentId } : {}),
+          ...(settings?.providerConnectionId ? { providerConnectionId: settings.providerConnectionId } : {}),
+          ...(modelId ? { modelId } : {}),
+        },
+        ...(profile ? { profile } : {}),
+        ...(appBinding ? { bindingOverride: appBinding.override } : {}),
+      });
+      if (scheduleBinding) {
+        snapshot = resolveRuntimeEnv({
+          globalDefaults: {
+            harnessKind: snapshot.harness.kind,
+            ...(snapshot.harness.acpAgentId ? { acpAgentId: snapshot.harness.acpAgentId } : {}),
+            ...(snapshot.provider.connectionId ? { providerConnectionId: snapshot.provider.connectionId } : {}),
+            ...(snapshot.provider.modelId ? { modelId: snapshot.provider.modelId } : {}),
+          },
+          ...(profile ? { profile } : {}),
+          bindingOverride: scheduleBinding.override,
+        });
+      }
+      return snapshot;
+    },
     startRun: async ({ taskId, inputRef, slice }) => {
       // 与 temporal-routing 的 workflowIdFor 同构（worker 不依赖控制面路由包）。
       const workflowId = `${config.tenantId}:${taskId}`;

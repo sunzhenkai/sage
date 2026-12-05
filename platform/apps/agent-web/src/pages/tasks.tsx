@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, CircleDot, Clock, Hash, ListChecks, Pause, Play, RefreshCw, RotateCw, Server, Tags } from 'lucide-react';
+import { Ban, CircleDot, Clock, Hash, ListChecks, Pause, Play, Plus, RefreshCw, RotateCw, Server, Tags } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Crumb, PageHeader, ViewTab } from '@/components/layout/app-shell';
 import { PageContent, PageDescription, Quiet, Section } from '@/components/layout/page';
+import { RuntimeEnvEditor } from '@/components/runtime/runtime-env-editor';
 import { ApprovalCard } from '@/components/bui/approval-card';
 import { Artifacts } from '@/components/bui/artifacts';
 import { StatusGlyph, StatusPill, Tag, toneFor } from '@/components/bui/atoms';
@@ -14,11 +15,14 @@ import { TaskRows } from '@/components/bui/task-rows';
 import { ThinkingTrace } from '@/components/bui/thinking';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { Field, Input, Textarea } from '@/components/ui/input';
 import { ListRow, Pill, RowId, RowTitle } from '@/components/ui/list';
 import { Empty, ErrorState, JsonView, Loading, Mono } from '@/components/ui/misc';
 import { api } from '@/lib/api';
+import { errorDisplay } from '@/lib/error-message';
 import { useT } from '@/lib/i18n';
-import type { TaskStatus } from '@/lib/types';
+import type { TaskRuntimeEnvInput, TaskStatus } from '@/lib/types';
 import { cn, formatTime, relativeTime, shortDate, shortId } from '@/lib/utils';
 
 import { ChartCard, Donut, Legend, StackedBars, useChartTheme, type Series } from '@/components/charts';
@@ -30,7 +34,27 @@ const statusKeys: Record<TaskStatus, string> = { running: 'status.running', paus
 export function TasksPage() {
   const navigate = useNavigate();
   const t = useT();
+  const queryClient = useQueryClient();
   const [view, setView] = useState<'all' | 'active' | 'done'>('all');
+  const [adhocOpen, setAdhocOpen] = useState(false);
+  const [adhocTitle, setAdhocTitle] = useState('');
+  const [adhocPrompt, setAdhocPrompt] = useState('');
+  const [adhocEnv, setAdhocEnv] = useState<TaskRuntimeEnvInput>({});
+  const [adhocError, setAdhocError] = useState<string | null>(null);
+  const createAdhoc = useMutation({
+    mutationFn: () => api.tasks.createAdhoc({
+      title: adhocTitle.trim(),
+      prompt: adhocPrompt.trim(),
+      ...(Object.keys(adhocEnv).length > 0 ? { runtimeEnv: adhocEnv } : {}),
+    }),
+    onSuccess: async (res) => {
+      setAdhocError(null);
+      setAdhocOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void navigate(`/tasks/${encodeURIComponent(res.taskId)}`);
+    },
+    onError: (err) => setAdhocError(errorDisplay(err).text),
+  });
   const tasks = useQuery({ queryKey: ['tasks'], queryFn: () => api.tasks.list({ limit: 200 }), refetchInterval: 10_000 });
   const all = tasks.data?.tasks ?? [];
   const filtered = all.filter((x) => view === 'all' || (view === 'active' ? ['running', 'paused', 'effect_unknown'].includes(x.status) : ['succeeded', 'failed', 'cancelled'].includes(x.status)));
@@ -50,8 +74,31 @@ export function TasksPage() {
           <ViewTab active={view === 'active'} onClick={() => setView('active')}>{t('tasks.tabs.active')}</ViewTab>
           <ViewTab active={view === 'done'} onClick={() => setView('done')}>{t('tasks.tabs.done')}</ViewTab>
         </>}
-        actions={<Button variant="ghost" size="icon-sm" title={t('common.refresh')} onClick={() => void tasks.refetch()}><RefreshCw className={cn(tasks.isFetching && 'animate-spin')} /></Button>}
+        actions={<>
+          <Button size="sm" onClick={() => { setAdhocTitle(''); setAdhocPrompt(''); setAdhocEnv({}); setAdhocError(null); setAdhocOpen(true); }}><Plus />{t('runtimeEnv.adhocButton')}</Button>
+          <Button variant="ghost" size="icon-sm" title={t('common.refresh')} onClick={() => void tasks.refetch()}><RefreshCw className={cn(tasks.isFetching && 'animate-spin')} /></Button>
+        </>}
       />
+      <Dialog open={adhocOpen} onOpenChange={setAdhocOpen}>
+        <DialogContent className="w-[min(700px,94vw)]" title={t('runtimeEnv.adhocTitle')}>
+          <div className="flex flex-col gap-3">
+            <Field label={t('runtimeEnv.adhocTitleLabel')}>
+              <Input value={adhocTitle} placeholder={t('runtimeEnv.adhocTitlePlaceholder')} onChange={(e) => setAdhocTitle(e.target.value)} />
+            </Field>
+            <Field label={t('runtimeEnv.adhocPromptLabel')}>
+              <Textarea rows={4} value={adhocPrompt} placeholder={t('runtimeEnv.adhocPromptPlaceholder')} onChange={(e) => setAdhocPrompt(e.target.value)} />
+            </Field>
+            <RuntimeEnvEditor value={adhocEnv} onChange={setAdhocEnv} />
+            {adhocError ? <p className="text-xs text-red">{adhocError}</p> : null}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setAdhocOpen(false)}>{t('common.cancel')}</Button>
+              <Button disabled={createAdhoc.isPending || !adhocTitle.trim() || !adhocPrompt.trim()} onClick={() => createAdhoc.mutate()}>
+                <Play />{t('runtimeEnv.adhocSubmit')}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
       <PageContent width="wide">
         {tasks.isLoading ? <Loading /> : tasks.error ? <ErrorState error={tasks.error} /> : filtered.length === 0 && all.length === 0 ? (
           <Empty icon={ListChecks} title={t('tasks.empty.title')} hint={t('tasks.empty.hint')} />
@@ -153,6 +200,11 @@ export function TaskDetailPage() {
                 <ListRow><RowId>{t('tasks.detail.updated')}</RowId><RowTitle>{formatTime(detail.projectionUpdatedAt)}</RowTitle></ListRow>
                 <ListRow><RowId>{t('tasks.detail.observed')}</RowId><RowTitle>{formatTime(detail.historyObservedAt)}</RowTitle></ListRow>
               </Section>
+              {detail.runtimeEnv ? (
+                <Section card padded title={t('runtimeEnv.snapshotTitle')}>
+                  <JsonView value={detail.runtimeEnv} />
+                </Section>
+              ) : null}
             </>
           ) : tab === 'activity' ? <Section card padded><TaskEvents taskId={taskId} status={detail.status} /></Section> : tab === 'run-logs' ? <Section card><RunLogs taskId={taskId} live={detail.status === 'running' || detail.status === 'paused'} /></Section> : tab === 'artifacts' ? <Artifacts taskId={taskId} /> : <JsonView value={detail} filename={`${detail.taskId}.json`} />}
         </PageContent>

@@ -1279,5 +1279,20 @@ export const zhCN = {
     providerUnavailable: '供应商不可用',
     missingVault: '缺失 Vault 凭据：{names}',
     deleteConfirm: '确认删除运行环境模板“{id}”？'
+  },
+  runtimeEnv: {
+    tab: '运行环境',
+    profileLabel: '运行环境模板',
+    inheritDefault: '继承默认',
+    overrideTitle: '运行环境覆写',
+    saved: '运行环境已保存',
+    snapshotTitle: '已冻结运行环境快照',
+    adhocButton: '新建任务',
+    adhocTitle: '新建一次性任务',
+    adhocTitleLabel: '任务标题',
+    adhocTitlePlaceholder: '例如：巡检服务状态',
+    adhocPromptLabel: '任务提示词',
+    adhocPromptPlaceholder: '输入希望智能体执行的具体指令…',
+    adhocSubmit: '发起执行'
   }
 } satisfies DictionaryShape<typeof en>;

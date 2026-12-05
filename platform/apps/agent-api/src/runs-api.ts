@@ -16,11 +16,13 @@ import type { AgentTaskSpecStorePort } from '@sage/platform-ports';
 import type { ReleasePayload } from '@sage/agent-release-registry';
 import type { AuthenticatedPrincipal } from '@sage/app-contracts';
 import { resolvePackageRunConnection } from '@sage/task-domain';
-import type { ProviderConnectionStore, RunAgentSettingsStore, TaskPackageInputStore, TaskPackageInputRecord } from '@sage/task-domain';
+import type { ProviderConnectionStore, ResolvedRuntimeEnvSnapshot, RunAgentSettingsStore, TaskPackageInputStore, TaskPackageInputRecord } from '@sage/task-domain';
 import type { ControlledEgressConnectorPort } from '@sage/tool-runtime';
 import { fetchPackageSnapshots, PackageSnapshotError } from './package-snapshots.js';
 import type { TaskControllerPort } from './task-api.js';
 import type { AppStatusLookup } from './app-status.js';
+import { RuntimeEnvResolveError, resolveAndFreezeTaskRuntimeEnv, type RuntimeEnvResolverStores } from './runtime-env-resolver.js';
+import { parseTaskRuntimeEnvInput } from './runtime-profiles-api.js';
 
 export interface RunsPrincipalAuthenticator {
   authenticateRequest?(request: FastifyRequest): Promise<AuthenticatedPrincipal | undefined> | AuthenticatedPrincipal | undefined;
@@ -57,13 +59,15 @@ export interface RegisterPackageRunsRoutesOptions {
   readonly auditOutbox?: AdmissionAuditOutboxPortV1;
   /** 包运行输入快照的受控出口连接器：声明了 dataSources 的运行必需，缺省即 fail-closed。 */
   readonly snapshotConnector?: ControlledEgressConnectorPort;
+  readonly runtimeEnvStores?: RuntimeEnvResolverStores;
   readonly now?: () => Date;
 }
 
 export const CreatePackageRunRequestSchema = Type.Object({
   task: Type.Optional(Type.String({ minLength: 1, maxLength: 64, pattern: '^[a-z][a-z0-9-]{0,63}$' })),
   params: Type.Optional(Type.Record(Type.String({ minLength: 1, maxLength: 64 }), Type.Union([Type.String({ maxLength: 2_048 }), Type.Number()]), { maxProperties: 16 })),
-  taskId: Type.Optional(Type.String({ minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]*$' }))
+  taskId: Type.Optional(Type.String({ minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]*$' })),
+  runtimeEnv: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 }, { additionalProperties: false });
 export type CreatePackageRunRequest = Static<typeof CreatePackageRunRequestSchema>;
 
@@ -169,17 +173,43 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
         const manifest = resolved.lockPayload.manifest;
         if (manifest === undefined) return sendError(reply, 409, 'PACKAGE_RUN_MANIFEST_MISSING', 'Release has no manifest summary');
 
-        // 运行前依赖检查（fail-closed，双来源）：manifest modelRoute（model/fallbacks 依序）匹配注册表可用条目优先，
-        // 未匹配回退运行 agent 设置默认；两来源皆不可用即拒绝，不物化输入、不创建任务。
-        {
+        let resolvedRuntimeEnv: ResolvedRuntimeEnvSnapshot | undefined;
+        if (request.body.runtimeEnv !== undefined || options.runtimeEnvStores !== undefined) {
+          const parsedEnv = parseTaskRuntimeEnvInput(request.body.runtimeEnv);
+          if (parsedEnv.error) {
+            return sendError(reply, 400, 'PACKAGE_RUNTIME_ENV_INVALID', parsedEnv.error);
+          }
+          try {
+            resolvedRuntimeEnv = await resolveAndFreezeTaskRuntimeEnv({
+              tenantId: options.tenantId,
+              appId: release.packageId,
+              ...(request.body.runtimeEnv === undefined ? {} : { runOverride: parsedEnv.value }),
+              stores: options.runtimeEnvStores ?? {
+                ...(options.settingsStore ? { settingsStore: options.settingsStore } : {}),
+                ...(options.providerConnections ? { providerConnections: options.providerConnections } : {}),
+              },
+              allowUnboundProvider: true,
+            });
+          } catch (err) {
+            if (err instanceof RuntimeEnvResolveError) {
+              return sendError(reply, err.status, err.code, err.message, false);
+            }
+            throw err;
+          }
+        }
+
+        // 运行前依赖检查（fail-closed，双来源）：acp 模式无需 LLM provider；否则 manifest modelRoute 优先，
+        // 未匹配回退运行环境绑定或运行 agent 设置默认；皆不可用即拒绝，不物化输入、不创建任务。
+        if (resolvedRuntimeEnv?.harness.kind !== 'acp') {
           const settings = options.settingsStore === undefined ? undefined : await options.settingsStore.getRunAgentSettings(options.tenantId);
           const registry = options.providerConnections === undefined
             ? []
             : await options.providerConnections.listProviderConnections(options.tenantId).catch(() => [] as const);
-          const resolvedConnection = resolvePackageRunConnection(manifest.modelRoute, registry, settings?.providerConnectionId);
+          const effectiveConnectionId = resolvedRuntimeEnv?.provider.connectionId ?? settings?.providerConnectionId;
+          const resolvedConnection = resolvePackageRunConnection(manifest.modelRoute, registry, effectiveConnectionId);
           if (resolvedConnection === undefined) {
             return sendError(reply, 409, 'PROVIDER_DEPENDENCY_MISSING',
-              `Package runs require a workspace provider: no enabled registry entry with a stored credential matches the manifest model route (${manifest.modelRoute.model}${(manifest.modelRoute.fallbacks ?? []).length > 0 ? ` or fallbacks ${(manifest.modelRoute.fallbacks ?? []).join(', ')}` : ''}), and the run agent settings default is ${settings?.providerConnectionId === undefined ? 'unset' : `pinned to provider connection ${settings.providerConnectionId} which is missing, disabled, or has no stored credential`}. Add an enabled workspace provider with a stored credential and select it in run agent settings.`, false);
+              `Package runs require a workspace provider: no enabled registry entry with a stored credential matches the manifest model route (${manifest.modelRoute.model}${(manifest.modelRoute.fallbacks ?? []).length > 0 ? ` or fallbacks ${(manifest.modelRoute.fallbacks ?? []).join(', ')}` : ''}), and the run agent settings default is ${effectiveConnectionId === undefined ? 'unset' : `pinned to provider connection ${effectiveConnectionId} which is missing, disabled, or has no stored credential`}. Add an enabled workspace provider with a stored credential and select it in run agent settings.`, false);
           }
         }
         const assets = (resolved.lockPayload.assets ?? []).filter((asset) => typeof asset.content === 'string');
@@ -302,6 +332,7 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
           assembledInput: assembled.text,
           assetDigests: assembled.assetDigests,
           ...(runContract === undefined ? {} : { runContract }),
+          ...(resolvedRuntimeEnv === undefined ? {} : { resolvedRuntimeEnv }),
           createdAt: now().toISOString(),
         };
 
@@ -309,7 +340,17 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
         // taskId/runId/attemptId（存于已提交的 spec），否则调用方拿到的是不存在的幻影 id。
         if (admitted.status === 'admitted') {
           await options.taskStore.writePackageInput(record);
-          const slice = packageRunSliceLimits(manifest.budgets, manifest.capabilityRefs);
+          const baseSlice = packageRunSliceLimits(manifest.budgets, manifest.capabilityRefs);
+          const policy = resolvedRuntimeEnv?.executionPolicy;
+          const hasPolicyLimits = policy !== undefined && (policy.maxTurns !== undefined || policy.maxToolCalls !== undefined || policy.maxTokens !== undefined || policy.timeoutMs !== undefined);
+          const slice = baseSlice === undefined && !hasPolicyLimits
+            ? undefined
+            : {
+                maxTurns: Math.min(policy?.maxTurns ?? baseSlice?.maxTurns ?? 8, 24),
+                maxToolCalls: Math.min(policy?.maxToolCalls ?? baseSlice?.maxToolCalls ?? 16, 64),
+                maxTokens: Math.min(policy?.maxTokens ?? baseSlice?.maxTokens ?? 32_000, 200_000),
+                timeoutMs: Math.min(policy?.timeoutMs ?? baseSlice?.timeoutMs ?? 60_000, PACKAGE_SLICE_TIMEOUT_CAP_MS),
+              };
           await options.controller.create({ taskId, inputRef, ...(slice === undefined ? {} : { slice }) }, principal);
         }
         const effectiveTaskId = admitted.status === 'admitted' ? taskId : admitted.spec.taskId;
@@ -352,7 +393,7 @@ function mapped(reply: FastifyReply, cause: unknown): FastifyReply {
   return sendError(reply, 500, 'PACKAGE_RUN_UNAVAILABLE', cause instanceof Error ? cause.message : 'Package run unavailable', true);
 }
 
-const runFields = new Set(['task', 'params', 'taskId']);
+const runFields = new Set(['task', 'params', 'taskId', 'runtimeEnv']);
 function rejectedRunFields(body: unknown): string[] {
   const rejected: string[] = [];
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return ['body'];

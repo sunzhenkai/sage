@@ -10,8 +10,10 @@ import { ProductionApiAdmissionRuntime } from './production-runtime.js';
 
 import {
   CreateTaskRequestSchema,
-  type CreateTaskRequest, type TaskArtifactReference, type TaskListFilter, type TaskProjectionQueryStore, type TaskQueryResult
+  type CreateTaskRequest, type ResolvedRuntimeEnvSnapshot, type StandaloneTaskInputStore, type TaskArtifactReference, type TaskListFilter, type TaskPackageInputStore, type TaskProjectionQueryStore, type TaskQueryResult
 } from '@sage/task-domain';
+import { RuntimeEnvResolveError, resolveAndFreezeTaskRuntimeEnv, type RuntimeEnvResolverStores } from './runtime-env-resolver.js';
+import { parseTaskRuntimeEnvInput } from './runtime-profiles-api.js';
 import {
   RoutingUnavailableError, TargetClusterUnavailableError, TargetOverrideRejectedError, TaskRetryRejectedError, WorkflowStartOutcomeUnknownError
 } from '@sage/temporal-routing';
@@ -58,6 +60,9 @@ export interface TaskRouteOptions {
   readonly freshnessThresholdMs?:number; readonly now?:()=>Date;
   /** 从工作流权威状态重建投影；未提供时不暴露 reconcile 端点。 */
   readonly repairTask?:(taskId:string)=>Promise<TaskQueryResult>;
+  readonly standaloneInputs?: StandaloneTaskInputStore;
+  readonly packageInputs?: Pick<TaskPackageInputStore, 'getPackageInput'>;
+  readonly runtimeEnvStores?: RuntimeEnvResolverStores;
 }
 
 function routingError(reply: FastifyReply, cause: unknown): FastifyReply | undefined {
@@ -182,27 +187,116 @@ export function registerTaskRoutes(app: FastifyInstance, controller: TaskControl
       const response = routingError(reply, cause); if (response) return response; throw cause;
     }
   });
+  app.post('/v1/tasks/adhoc', async (request, reply) => {
+    try {
+      const principal = await authorize(request, options, 'create');
+      if (!options.standaloneInputs) {
+        return reply.code(503).send({ error: { code: 'STANDALONE_TASK_UNAVAILABLE', message: 'Standalone task store is not configured', retryable: true } });
+      }
+      const body = request.body as Record<string, unknown> | null;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return reply.code(400).send({ error: { code: 'ADHOC_TASK_INVALID', message: 'body must be an object', retryable: false } });
+      }
+      for (const k of Object.keys(body)) {
+        if (!['title', 'prompt', 'taskId', 'runtimeEnv', 'slice'].includes(k)) {
+          return reply.code(400).send({ error: { code: 'ADHOC_TASK_INVALID', message: `unsupported field '${k}'`, retryable: false } });
+        }
+      }
+      if (typeof body.title !== 'string' || body.title.trim().length === 0 || body.title.length > 200) {
+        return reply.code(400).send({ error: { code: 'ADHOC_TASK_INVALID', message: 'title must be 1-200 characters', retryable: false } });
+      }
+      if (typeof body.prompt !== 'string' || body.prompt.trim().length === 0 || body.prompt.length > 65_536) {
+        return reply.code(400).send({ error: { code: 'ADHOC_TASK_INVALID', message: 'prompt must be 1-65536 characters', retryable: false } });
+      }
+      let taskId: string;
+      if (body.taskId !== undefined) {
+        if (typeof body.taskId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(body.taskId)) {
+          return reply.code(400).send({ error: { code: 'ADHOC_TASK_INVALID', message: 'Invalid taskId', retryable: false } });
+        }
+        taskId = body.taskId;
+      } else {
+        taskId = `adhoc-${randomUUID()}`;
+      }
+      const parsedEnv = parseTaskRuntimeEnvInput(body.runtimeEnv);
+      if (parsedEnv.error) {
+        return reply.code(400).send({ error: { code: 'ADHOC_TASK_INVALID', message: parsedEnv.error, retryable: false } });
+      }
+      const snapshot = await resolveAndFreezeTaskRuntimeEnv({
+        tenantId,
+        ...(parsedEnv.value ? { runOverride: parsedEnv.value } : {}),
+        stores: options.runtimeEnvStores ?? {},
+      });
+      const inputRef = `task-input://standalone/${encodeURIComponent(tenantId)}/${encodeURIComponent(taskId)}` as const;
+      await options.standaloneInputs.writeStandaloneTaskInput({
+        tenantId,
+        taskId,
+        title: body.title.trim(),
+        prompt: body.prompt,
+        ...(parsedEnv.value ? { runtimeEnv: parsedEnv.value } : {}),
+        resolvedSnapshot: snapshot,
+        createdAt: now().toISOString(),
+        createdBy: principal.principalId,
+      });
+      const rawSlice = body.slice as { maxTurns?: number; maxToolCalls?: number; maxTokens?: number; timeoutMs?: number } | undefined;
+      const policy = snapshot.executionPolicy;
+      const slice = rawSlice !== undefined || policy.maxTurns !== undefined || policy.maxToolCalls !== undefined || policy.maxTokens !== undefined || policy.timeoutMs !== undefined
+        ? {
+            maxTurns: Math.min(rawSlice?.maxTurns ?? policy.maxTurns ?? 8, 24),
+            maxToolCalls: Math.min(rawSlice?.maxToolCalls ?? policy.maxToolCalls ?? 16, 64),
+            maxTokens: Math.min(rawSlice?.maxTokens ?? policy.maxTokens ?? 32_000, 200_000),
+            timeoutMs: Math.min(rawSlice?.timeoutMs ?? policy.timeoutMs ?? 180_000, 600_000),
+          }
+        : undefined;
+      const created = await controller.create({ taskId, inputRef, ...(slice ? { slice } : {}) }, principal);
+      return reply.code(202).send({ ...created, taskId, inputRef, title: body.title.trim(), runtimeEnv: snapshot });
+    } catch (cause) {
+      if (cause instanceof RuntimeEnvResolveError) {
+        return reply.code(cause.status).send({ error: { code: cause.code, message: cause.message, retryable: false } });
+      }
+      const response = routingError(reply, cause); if (response) return response; throw cause;
+    }
+  });
   app.get<{Querystring:{status?:TaskListFilter['status'];taskType?:TaskListFilter['taskType'];environment?:TaskListFilter['environment'];limit?:string}}>('/v1/tasks',async(request)=>{
     await authorize(request,options,'read');if(!options.queryStore)return {tasks:[]};
     return {tasks:await options.queryStore.listTaskViews(tenantId,{...(request.query.status===undefined?{}:{status:request.query.status}),...(request.query.taskType===undefined?{}:{taskType:request.query.taskType}),...(request.query.environment===undefined?{}:{environment:request.query.environment}),...(request.query.limit===undefined?{}:{limit:parseLimit(request.query.limit)!})},now(),threshold)};
   });
   app.get<{ Params: { taskId: string } }>('/v1/tasks/:taskId', async (request,reply) => {
     await authorize(request,options,'read',request.params.taskId);
+    const enrichTaskEnv = async (payload: Record<string, unknown>) => {
+      let runtimeEnv: ResolvedRuntimeEnvSnapshot | undefined;
+      let title: string | undefined;
+      if (options.standaloneInputs) {
+        const standalone = await options.standaloneInputs.getStandaloneTaskInput(tenantId, request.params.taskId).catch(() => undefined);
+        if (standalone) {
+          runtimeEnv = standalone.resolvedSnapshot;
+          title = standalone.title;
+        }
+      }
+      if (!runtimeEnv && options.packageInputs) {
+        const pkg = await options.packageInputs.getPackageInput(tenantId, request.params.taskId).catch(() => undefined);
+        if (pkg?.resolvedRuntimeEnv) runtimeEnv = pkg.resolvedRuntimeEnv;
+      }
+      return {
+        ...payload,
+        ...(title !== undefined ? { title } : {}),
+        ...(runtimeEnv !== undefined ? { runtimeEnv } : {}),
+      };
+    };
     if(options.queryStore){
       const task=await options.queryStore.getTaskView(tenantId,request.params.taskId,now(),threshold);
       if(!task)return reply.code(404).send({error:{code:'TASK_NOT_FOUND',retryable:false}});
-      if(task.freshness!=='unavailable')return task;
+      if(task.freshness!=='unavailable')return enrichTaskEnv(task as unknown as Record<string, unknown>);
       // 投影缺失时以工作流状态为准，但保留 unavailable 新鲜度，避免把重建结果伪装成已同步投影。
       try{
         const authoritative=await controller.query(request.params.taskId);
         const state=authoritative.workflow;
-        return {...task,status:state.status,revision:state.committedSlices,
+        return enrichTaskEnv({...task,status:state.status,revision:state.committedSlices,
           ...(state.checkpointRef===undefined?{}:{checkpointRef:state.checkpointRef}),
           ...(state.artifactRef===undefined?{}:{artifactRef:state.artifactRef}),
-          ...(state.failureCode===undefined?{}:{failureCode:state.failureCode})};
-      }catch{return task;}
+          ...(state.failureCode===undefined?{}:{failureCode:state.failureCode})});
+      }catch{return enrichTaskEnv(task as unknown as Record<string, unknown>);}
     }
-    try{return await controller.query(request.params.taskId);}catch(cause){const response=routingError(reply,cause);if(response)return response;throw cause;}
+    try{return enrichTaskEnv((await controller.query(request.params.taskId)) as unknown as Record<string, unknown>);}catch(cause){const response=routingError(reply,cause);if(response)return response;throw cause;}
   });
   app.get<{Params:{taskId:string}}>('/v1/tasks/:taskId/events',async(request)=>{await authorize(request,options,'read',request.params.taskId);return {events:await options.queryStore?.listTaskEvents(tenantId,request.params.taskId)??[]};});
   app.get<{Params:{taskId:string}}>('/v1/tasks/:taskId/artifacts',async(request)=>{

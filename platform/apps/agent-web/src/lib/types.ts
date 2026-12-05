@@ -141,7 +141,9 @@ export type TaskStatus = 'running' | 'paused' | 'effect_unknown' | 'succeeded' |
 export interface TaskView {
   taskId: string; taskType?: string; workflowId?: string; targetId?: string; attempt?: number; status: TaskStatus; revision?: number;
   sessionId?: string; runId?: string; messageId?: string; projectionFreshness?: string; freshnessReason?: string;
-  projectionUpdatedAt?: string; historyObservedAt?: string; lifecyclePath?: string; [key: string]: unknown;
+  projectionUpdatedAt?: string; historyObservedAt?: string; lifecyclePath?: string;
+  title?: string; runtimeEnv?: ResolvedRuntimeEnvSnapshot;
+  [key: string]: unknown;
 }
 export interface TaskEvent { [key: string]: unknown }
 export interface TaskArtifact {
@@ -409,4 +411,21 @@ export interface RuntimeProfilePreviewResult {
     providerAvailable: boolean;
     missingVaultSecrets: string[];
   };
+}
+
+export interface RuntimeBindingRecord {
+  tenantId: string;
+  appId?: string;
+  scheduleId?: string;
+  profileId?: string;
+  override: TaskRuntimeEnvInput;
+  updatedAt: string | null;
+  updatedBy?: string;
+}
+
+export interface AdhocTaskCreate {
+  title: string;
+  prompt: string;
+  taskId?: string;
+  runtimeEnv?: TaskRuntimeEnvInput;
 }

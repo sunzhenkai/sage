@@ -25,14 +25,17 @@ import type { BoundedKernelClient, LocalAgentClient } from '@sage/agent-client';
 import {
   normalizeHarnixSettings,
   type HarnixSettings,
+  type HarnessKind,
+  type HarnessPermissionMode,
   type LiveProviderProgressObserver,
   type LiveProviderRoute,
 } from '@sage/local-runtime';
 import {
   type AgentSliceResult, type ExecuteAgentSliceInput, type TaskArtifactRef,
   type TaskCommitStore, type TaskInputRef, type TaskProjection, type TaskProjectionStore, type ProviderConnectionStore, type RunAgentSettingsStore, type TaskRunOutputStore,
-  type TaskPackageInputRecord
+  type TaskPackageInputRecord, type StandaloneTaskInputStore, type VaultSecretStore, type ResolvedRuntimeEnvSnapshot
 } from '@sage/task-domain';
+import { SecretScrubber } from '@sage/tool-runtime';
 import type { SecretBackend } from '@sage/secret-vault';
 import { resolvePackageRunConnection } from '@sage/task-domain';
 import {
@@ -58,16 +61,26 @@ const DEFAULT_CANCEL_SETTLE_GRACE_MS = 2_000;
 export interface TaskSliceInputResolver {
   resolve(inputRef: TaskInputRef, tenantId: string): Promise<string>;
 }
+export interface WorkerHarnixClientOptions {
+  readonly kind?: HarnessKind;
+  readonly settings?: HarnixSettings;
+  readonly acpAgentId?: string;
+  readonly cwd?: string;
+  readonly acpEnv?: Readonly<Record<string, string>>;
+  readonly mcpServers?: readonly unknown[];
+  readonly permissionModeOverride?: HarnessPermissionMode;
+}
+
 export interface AgentTaskActivityOptions {
   /** live provider 客户端工厂：所有 slice（package 与 chat）在执行边界按解析路由构造；第三参为包运行声明的输出 token 预算，第四参为声明的 capabilityRefs，第五参为实时进度回调，第六参为终态输出校验器。 */
   readonly liveClientFactory: (
-    route: LiveProviderRoute,
+    route: LiveProviderRoute | undefined,
     mode: 'package' | 'chat',
     maxOutputTokens?: number,
     capabilityRefs?: readonly string[],
     onProgress?: LiveProviderProgressObserver,
     validateFinalOutput?: (text: string) => string | undefined,
-    harnixOptions?: { readonly kind?: 'native' | 'pi'; readonly settings?: HarnixSettings }
+    harnixOptions?: WorkerHarnixClientOptions
   ) => LocalAgentClient;
   /** 判定声明的 capabilityRefs 是否需要在 AgentRunSpec 中开启 tools 能力。 */
   readonly hasRuntimeTools?: (capabilityRefs: readonly string[]) => boolean;
@@ -84,6 +97,8 @@ export interface AgentTaskActivityOptions {
   readonly inputResolver: TaskSliceInputResolver;
   /** 包输入读取：物化点取任务输出契约（声明 schema 的 Task 才进入强制管线）。 */
   readonly packageInputReader?: { getPackageInput(tenantId: string, taskId: string): Promise<TaskPackageInputRecord | undefined> };
+  readonly standaloneInputReader?: Pick<StandaloneTaskInputStore, 'getStandaloneTaskInput'>;
+  readonly vaultSecrets?: Pick<VaultSecretStore, 'getVaultSecretValue'>;
   readonly leaseMs?: number;
   /** 租约与执行 watchdog 相对 timeoutMs 的宽限毫秒数，防止卡死后无限续租。 */
   readonly leaseHardGraceMs?: number;
@@ -112,13 +127,13 @@ export async function resolveConnectionLiveClient(
   providerConnections: ProviderConnectionStore | undefined,
   secretBackend: SecretBackend | undefined,
   liveClientFactory: ((
-    route: LiveProviderRoute,
+    route: LiveProviderRoute | undefined,
     mode: 'package' | 'chat',
     maxOutputTokens?: number,
     capabilityRefs?: readonly string[],
     onProgress?: LiveProviderProgressObserver,
     validateFinalOutput?: (text: string) => string | undefined,
-    harnixOptions?: { readonly kind?: 'native' | 'pi'; readonly settings?: HarnixSettings }
+    harnixOptions?: WorkerHarnixClientOptions
   ) => LocalAgentClient) | undefined,
   tenantId: string,
   connectionId: string | undefined,
@@ -129,8 +144,14 @@ export async function resolveConnectionLiveClient(
   capabilityRefs?: readonly string[],
   onProgress?: LiveProviderProgressObserver,
   validateFinalOutput?: (text: string) => string | undefined,
-  harnixOptions?: { readonly kind?: 'native' | 'pi'; readonly settings?: HarnixSettings }
+  harnixOptions?: WorkerHarnixClientOptions
 ): Promise<LocalAgentClient> {
+  if (harnixOptions?.kind === 'acp') {
+    if (liveClientFactory === undefined) {
+      throw ApplicationFailure.nonRetryable('ACP_CLIENT_FACTORY_MISSING', 'PROVIDER_DEPENDENCY_MISSING');
+    }
+    return liveClientFactory(undefined, mode, maxOutputTokens, capabilityRefs, onProgress, validateFinalOutput, harnixOptions);
+  }
   const failure = (): string =>
     connectionId === undefined
       ? 'PROVIDER_DEPENDENCY_MISSING: run agent settings have no default provider connection. Add a workspace provider and select it in run agent settings.'
@@ -178,8 +199,12 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
       // 执行前依赖检查（fail-closed，双来源）：包 slice 按 manifest modelRoute（model/fallbacks 依序）匹配注册表可用条目优先，
       // 未匹配回退运行 agent 设置默认；两来源皆不可用即不可重试失败，不 claim slice、不写 run 输出。chat slice 仅按设置。每 slice 现读，改设置即时生效。
       const isPackageInput = input.inputRef.startsWith('task-input://package/');
+      const isStandaloneInput = input.inputRef.startsWith('task-input://standalone/');
       const packageTaskId = isPackageInput
         ? decodeURIComponent(/^task-input:\/\/package\/([^/]+)\/([^/]+)$/.exec(input.inputRef)?.[2] ?? '')
+        : '';
+      const standaloneTaskId = isStandaloneInput
+        ? decodeURIComponent(/^task-input:\/\/standalone\/([^/]+)\/([^/]+)$/.exec(input.inputRef)?.[2] ?? '')
         : '';
       const settings = options.settingsStore !== undefined
         ? await options.settingsStore.getRunAgentSettings(input.tenantId)
@@ -187,19 +212,60 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
       const packageRecord = packageTaskId === '' || options.packageInputReader === undefined
         ? undefined
         : await options.packageInputReader.getPackageInput(input.tenantId, packageTaskId);
+      const standaloneRecord = standaloneTaskId === '' || options.standaloneInputReader === undefined
+        ? undefined
+        : await options.standaloneInputReader.getStandaloneTaskInput(input.tenantId, standaloneTaskId);
+      const runtimeSnapshot: ResolvedRuntimeEnvSnapshot | undefined =
+        isPackageInput ? packageRecord?.resolvedRuntimeEnv : isStandaloneInput ? standaloneRecord?.resolvedSnapshot : undefined;
       const manifestRoute = packageRecord?.runContract?.modelRoute;
       const registry = options.providerConnections === undefined
         ? []
         : await options.providerConnections.listProviderConnections(input.tenantId).catch(() => [] as const);
-      const resolvedConnection = resolvePackageRunConnection(manifestRoute, registry, settings?.providerConnectionId);
-      const providerFailure = resolvedConnection === undefined
-        ? ApplicationFailure.nonRetryable(
-          manifestRoute === undefined
-            ? `PROVIDER_DEPENDENCY_MISSING: run agent settings have no default provider connection. Add a workspace provider and select it in run agent settings.`
-            : `PROVIDER_DEPENDENCY_MISSING: no enabled registry entry with a stored credential matches the manifest model route (${manifestRoute.model}${(manifestRoute.fallbacks ?? []).length > 0 ? ` or fallbacks ${(manifestRoute.fallbacks ?? []).join(', ')}` : ''}) and the run agent settings default is ${settings?.providerConnectionId === undefined ? 'unset' : 'unavailable'}.`,
-          'PROVIDER_DEPENDENCY_MISSING'
-        )
-        : undefined;
+
+      let effectiveHarnixSettings: HarnixSettings | undefined;
+      if (settings?.harnixSettings !== undefined && settings.harnixSettings !== null) {
+        try {
+          effectiveHarnixSettings = normalizeHarnixSettings(settings.harnixSettings);
+        } catch {
+          // Ignore malformed persisted harnixSettings and fall back to defaults.
+        }
+      }
+      const effectiveHarnessKind: HarnessKind =
+        runtimeSnapshot?.harness.kind ?? (effectiveHarnixSettings?.defaultKind === 'pi' ? 'pi' : 'native');
+
+      let resolvedConnection: { readonly connectionId: string; readonly modelId: string } | undefined;
+      let providerFailure: ApplicationFailure | undefined;
+      if (effectiveHarnessKind !== 'acp') {
+        if (runtimeSnapshot?.provider.connectionId !== undefined) {
+          const entry = registry.find((item) => item.id === runtimeSnapshot.provider.connectionId && item.enabled && item.credentialPresent);
+          if (entry !== undefined) {
+            resolvedConnection = {
+              connectionId: entry.id,
+              modelId: runtimeSnapshot.provider.modelId ?? entry.modelId,
+            };
+          } else {
+            providerFailure = ApplicationFailure.nonRetryable(
+              `PROVIDER_DEPENDENCY_MISSING: runtimeEnv provider connection '${runtimeSnapshot.provider.connectionId}' is missing, disabled, or has no stored credential.`,
+              'PROVIDER_DEPENDENCY_MISSING'
+            );
+          }
+        } else {
+          const matched = resolvePackageRunConnection(manifestRoute, registry, settings?.providerConnectionId);
+          if (matched !== undefined) {
+            resolvedConnection = {
+              connectionId: matched.connectionId,
+              modelId: runtimeSnapshot?.provider.modelId ?? matched.modelId,
+            };
+          } else {
+            providerFailure = ApplicationFailure.nonRetryable(
+              manifestRoute === undefined
+                ? `PROVIDER_DEPENDENCY_MISSING: run agent settings have no default provider connection. Add a workspace provider and select it in run agent settings.`
+                : `PROVIDER_DEPENDENCY_MISSING: no enabled registry entry with a stored credential matches the manifest model route (${manifestRoute.model}${(manifestRoute.fallbacks ?? []).length > 0 ? ` or fallbacks ${(manifestRoute.fallbacks ?? []).join(', ')}` : ''}) and the run agent settings default is ${settings?.providerConnectionId === undefined ? 'unset' : 'unavailable'}.`,
+              'PROVIDER_DEPENDENCY_MISSING'
+            );
+          }
+        }
+      }
       const generation = input.generation ?? 1;
       const idempotencyKey = `${input.workflowId}:attempt:${input.attempt}:slice:${input.sliceNumber}:gen:${generation}`;
       const ownerToken = `${info.activityId}:delivery:${info.attempt}`;
@@ -252,6 +318,10 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
       let liveRunLog: LiveSliceRunLogSession | undefined;
       let businessFiles: readonly string[] = [];
       const outputDir = await mkdtemp(join(tmpdir(), `sage-out-${input.taskId.slice(0, 24)}-s${input.sliceNumber}-`));
+      const acpWorkDir = effectiveHarnessKind === 'acp'
+        ? await mkdtemp(join(tmpdir(), `sage-acp-${input.taskId.slice(0, 24)}-s${input.sliceNumber}-`))
+        : undefined;
+      const scrubber = new SecretScrubber();
       const cancelExecution = (): void => execution?.cancel();
       signal.addEventListener('abort', cancelExecution, { once: true });
       const heartbeatTimer = setInterval(() => {
@@ -282,12 +352,16 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
         await options.store.releaseLease?.(idempotencyKey, ownerToken).catch(() => undefined);
       };
       try {
-        const packageCapabilityRefs = isPackageInput ? (packageRecord?.runContract?.capabilityRefs ?? []) : [];
+        const capabilitySet = new Set<string>([
+          ...(isPackageInput ? (packageRecord?.runContract?.capabilityRefs ?? []) : []),
+          ...(runtimeSnapshot?.capabilities ?? []),
+        ]);
+        const packageCapabilityRefs = [...capabilitySet];
         const toolsEnabled = packageCapabilityRefs.length > 0 && options.hasRuntimeTools?.(packageCapabilityRefs) === true;
         const resolvedAdapterKind = resolvedConnection === undefined
           ? undefined
           : registry.find((item) => item.id === resolvedConnection.connectionId)?.adapterKind;
-        if (options.runLogEvents !== undefined && isPackageInput) {
+        if (options.runLogEvents !== undefined && (isPackageInput || isStandaloneInput)) {
           liveRunLog = await LiveSliceRunLogSession.open({
             events: options.runLogEvents,
             tenantId: input.tenantId,
@@ -312,6 +386,24 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
           });
         }
         if (providerFailure !== undefined) throw providerFailure;
+
+        // 解密本次快照显式授权的 Vault 凭据，并全量注册进 SecretScrubber 动态脱敏。
+        const acpEnv: Record<string, string> = { ...(runtimeSnapshot?.envVars ?? {}) };
+        if (runtimeSnapshot && runtimeSnapshot.vaultSecretNames.length > 0) {
+          if (options.vaultSecrets === undefined || options.secretBackend === undefined) {
+            throw ApplicationFailure.nonRetryable('VAULT_SECRET_UNAVAILABLE: vault secret store or backend is unavailable', 'VAULT_SECRET_UNAVAILABLE');
+          }
+          for (const secretName of runtimeSnapshot.vaultSecretNames) {
+            const sealed = await options.vaultSecrets.getVaultSecretValue(input.tenantId, secretName);
+            if (sealed === undefined) {
+              throw ApplicationFailure.nonRetryable(`VAULT_SECRET_MISSING: Vault secret '${secretName}' is not present`, 'VAULT_SECRET_MISSING');
+            }
+            const plaintext = options.secretBackend.open({ ciphertext: sealed.ciphertext, keyVersion: sealed.keyVersion });
+            scrubber.register(secretName, plaintext);
+            acpEnv[secretName] = plaintext;
+          }
+        }
+
         const packageRunContract = isPackageInput ? packageRecord?.runContract : undefined;
         const validateFinalOutput = packageRunContract?.schema === undefined
           ? undefined
@@ -325,29 +417,25 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
                 : (cause instanceof Error ? cause.message : 'Output contract violation');
             }
           };
-        let effectiveHarnixSettings: HarnixSettings | undefined;
-        if (settings?.harnixSettings !== undefined && settings.harnixSettings !== null) {
-          try {
-            effectiveHarnixSettings = normalizeHarnixSettings(settings.harnixSettings);
-          } catch {
-            // Ignore malformed persisted harnixSettings and fall back to defaults.
-          }
-        }
-        const effectivePackageHarnessKind: 'native' | 'pi' =
-          effectiveHarnixSettings?.defaultKind === 'pi' ? 'pi' : 'native';
+        const scrubbedProgress = liveRunLog === undefined ? undefined : (progressEvent: Parameters<LiveProviderProgressObserver>[0]) =>
+          liveRunLog!.recordProgress(scrubber.scrubUnknown(progressEvent)).catch((cause) => {
+            process.stderr.write(`live slice run-log progress failed for ${input.taskId}: ${cause instanceof Error ? cause.message : 'unknown'}\n`);
+          });
         const sliceClient = await resolveConnectionLiveClient(
           options.providerConnections, options.secretBackend, options.liveClientFactory,
-          input.tenantId, resolvedConnection!.connectionId, isPackageInput ? 'package' : 'chat',
-          isPackageInput ? Math.min(input.limits.maxTokens, MAX_PACKAGE_OUTPUT_TOKENS_PER_TURN) : undefined,
-          resolvedConnection!.modelId,
+          input.tenantId, resolvedConnection?.connectionId, isPackageInput || isStandaloneInput ? 'package' : 'chat',
+          isPackageInput || isStandaloneInput ? Math.min(input.limits.maxTokens, MAX_PACKAGE_OUTPUT_TOKENS_PER_TURN) : undefined,
+          resolvedConnection?.modelId,
           packageCapabilityRefs.length > 0 ? packageCapabilityRefs : undefined,
-          liveRunLog === undefined ? undefined : (progressEvent) => liveRunLog!.recordProgress(progressEvent).catch((cause) => {
-            process.stderr.write(`live slice run-log progress failed for ${input.taskId}: ${cause instanceof Error ? cause.message : 'unknown'}\n`);
-          }),
+          scrubbedProgress,
           validateFinalOutput,
           {
-            kind: effectivePackageHarnessKind,
+            kind: effectiveHarnessKind,
             ...(effectiveHarnixSettings === undefined ? {} : { settings: effectiveHarnixSettings }),
+            ...(runtimeSnapshot?.harness.acpAgentId === undefined ? {} : { acpAgentId: runtimeSnapshot.harness.acpAgentId }),
+            ...(acpWorkDir === undefined ? {} : { cwd: acpWorkDir }),
+            ...(Object.keys(acpEnv).length > 0 ? { acpEnv } : {}),
+            ...(runtimeSnapshot?.executionPolicy.permissionMode === undefined ? {} : { permissionModeOverride: runtimeSnapshot.executionPolicy.permissionMode }),
           }
         );
         if (signal.aborted) throw new CancelledFailure('TASK_SLICE_CANCELLED');
@@ -410,7 +498,7 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
           for await (const event of execution!.events) {
             heartbeat({ phase: event.type, sequence: event.sequence, sliceNumber: input.sliceNumber });
             if (liveRunLog !== undefined) {
-              await liveRunLog.observe(event).catch((cause) => {
+              await liveRunLog.observe(scrubber.scrubUnknown(event)).catch((cause) => {
                 process.stderr.write(`live slice run-log observe failed for ${input.taskId}: ${cause instanceof Error ? cause.message : 'unknown'}\n`);
               });
             }
@@ -426,7 +514,7 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
         if (signal.aborted || outcome.status === 'cancelled') throw new CancelledFailure('TASK_SLICE_CANCELLED');
         if (outcome.status !== 'succeeded' && outcome.status !== 'paused') {
           const failure = (outcome as { readonly error?: { readonly code?: string; readonly message?: string; readonly retryable?: boolean } }).error;
-          const summary = failure?.message ? boundedText(failure.message, 500) : '';
+          const summary = failure?.message ? boundedText(scrubber.scrub(failure.message), 500) : '';
           const errorCode = failure?.code ?? `AGENT_SLICE_${outcome.status.toUpperCase()}`;
           process.stderr.write(`agent slice outcome ${outcome.status} for ${input.taskId}: ${summary || 'no error detail'}\n`);
           livePackageLogDetail = {
@@ -455,7 +543,7 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
         // still empty, materialize the model body into the first declared file (or output.md).
         // Schema is enforced only on that text→file path so tool-written dirs are unchanged.
         if ((await listOutputFiles(outputDir)).length === 0) {
-          let materializeBody = outcome.output;
+          let materializeBody = outcome.output !== undefined ? scrubber.scrub(outcome.output) : undefined;
           if (outputContract?.schema !== undefined) {
             if (materializeBody === undefined || materializeBody.length === 0) {
               throw ApplicationFailure.nonRetryable(
@@ -649,6 +737,9 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
         await stopTimersAndReleaseLease();
         signal.removeEventListener('abort', cancelExecution);
         await rm(outputDir, { recursive: true, force: true }).catch(() => undefined);
+        if (acpWorkDir !== undefined) {
+          await rm(acpWorkDir, { recursive: true, force: true }).catch(() => undefined);
+        }
         if (liveRunLog !== undefined && livePackageLogDetail !== undefined) {
           await liveRunLog.finish(livePackageLogDetail.outcome, livePackageLogDetail).catch((cause) => {
             process.stderr.write(`live slice run-log finish failed for ${input.taskId}: ${cause instanceof Error ? cause.message : 'unknown'}\n`);

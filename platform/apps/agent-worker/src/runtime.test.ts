@@ -102,7 +102,7 @@ describe('worker runtime secret master key fail-fast', () => {
     const backend = new LocalAesGcmSecretBackend([randomBytes(32)]);
     const sealed = backend.seal('connection-api-key');
     const routes: { route: LiveProviderRoute; mode: 'package' | 'chat' }[] = [];
-    const factory = (route: LiveProviderRoute, mode: 'package' | 'chat'): never => { routes.push({ route, mode }); return undefined as never; };
+    const factory = (route: LiveProviderRoute | undefined, mode: 'package' | 'chat'): never => { if (route) routes.push({ route, mode }); return undefined as never; };
     const store = new FakeConnectionRegistry([
       {
         tenantId: 'tenant-a', id: 'conn-ok', name: 'ok', source: 'user', adapterKind: 'anthropic',

@@ -5,6 +5,7 @@ import type {
   HarnessTurnResult,
 } from '@sage/agent-contracts';
 import {
+  AcpHarness,
   createHarness,
   createPermissionHandlerForMode,
   createPolicyPermissionHandler,
@@ -17,6 +18,7 @@ import {
   type HarnessEventListener,
   type HarnessKind,
   type HarnessMessage,
+  type HarnessPermissionMode,
   type HarnessTool,
 } from 'harnix';
 import type { HarnixAcpPool } from './acp-pool.js';
@@ -160,6 +162,11 @@ export interface HarnixLiveHarnessOptions {
   readonly onDebug?: HarnessDebugListener;
   readonly validateFinalOutput?: (text: string) => string | undefined;
   readonly toolConcurrency?: number;
+  /** 仅 Worker 隔离模式：透传给独立 ACP 进程，不写入持久 settings。 */
+  readonly mcpServers?: readonly unknown[];
+  readonly acpEnv?: Readonly<Record<string, string>>;
+  readonly permissionModeOverride?: HarnessPermissionMode;
+  readonly allowPreparedSkills?: boolean;
 }
 
 /**
@@ -188,6 +195,10 @@ export class HarnixLiveHarness implements HarnessPort {
   readonly #onDebug?: HarnessDebugListener;
   readonly #validateFinalOutput?: (text: string) => string | undefined;
   readonly #toolConcurrency: number;
+  readonly #mcpServers?: readonly unknown[];
+  readonly #acpEnv?: Readonly<Record<string, string>>;
+  readonly #permissionModeOverride?: HarnessPermissionMode;
+  readonly #allowPreparedSkills: boolean;
   #fakeConversation?: HarnessMessage[];
   #repairPrompt?: string | undefined;
   #outputRepairAttempted = false;
@@ -217,6 +228,10 @@ export class HarnixLiveHarness implements HarnessPort {
     if (options.onEvent !== undefined) this.#onEvent = options.onEvent;
     if (options.onDebug !== undefined) this.#onDebug = options.onDebug;
     if (options.validateFinalOutput !== undefined) this.#validateFinalOutput = options.validateFinalOutput;
+    if (options.mcpServers !== undefined) this.#mcpServers = options.mcpServers;
+    if (options.acpEnv !== undefined) this.#acpEnv = options.acpEnv;
+    if (options.permissionModeOverride !== undefined) this.#permissionModeOverride = options.permissionModeOverride;
+    this.#allowPreparedSkills = options.allowPreparedSkills ?? false;
 
     this.capabilities = {
       harness: `harnix-${kind}`,
@@ -235,7 +250,7 @@ export class HarnixLiveHarness implements HarnessPort {
   }
 
   async executeTurn(request: HarnessTurnRequest, signal: AbortSignal): Promise<HarnessTurnResult> {
-    if (request.skillRefs.length > 0) {
+    if (request.skillRefs.length > 0 && !this.#allowPreparedSkills) {
       throw new Error('Harnix live harness does not support skills');
     }
 
@@ -295,15 +310,41 @@ export class HarnixLiveHarness implements HarnessPort {
         if (entry !== undefined) {
           acpEntryPermission = {
             ...entry.permission,
-            readonlyOnly: this.#settings.acp.defaults.readonlyOnly,
+            readonlyOnly:
+              this.#permissionModeOverride === 'allow_all'
+                ? false
+                : this.#permissionModeOverride === 'readonly'
+                  ? true
+                  : this.#settings.acp.defaults.readonlyOnly,
           };
         }
-        harness = createHarness({
-          kind: 'acp',
-          settings: this.#settings,
-          ...(this.#acpAgentId !== undefined ? { acpAgentId: this.#acpAgentId } : {}),
-          ...(this.#cwd !== undefined ? { cwd: this.#cwd } : {}),
-        });
+        if (entry !== undefined && (this.#acpEnv !== undefined || this.#mcpServers !== undefined)) {
+          if (!entry.enabled) {
+            throw new HarnixError('INVALID_REQUEST', `ACP agent '${id}' is disabled`, { details: { acpAgentId: id } });
+          }
+          harness = new AcpHarness({
+            maxConcurrentSessions: 1,
+            agent: {
+              command: entry.command,
+              args: entry.args,
+              envPassthrough: entry.envPassthrough,
+              ...(entry.envOverrides ? { envOverrides: entry.envOverrides } : {}),
+              ...(this.#acpEnv !== undefined ? { env: this.#acpEnv } : {}),
+              ...(this.#cwd !== undefined ? { cwd: this.#cwd } : {}),
+              ...(this.#mcpServers !== undefined ? { mcpServers: this.#mcpServers } : {}),
+              initTimeoutMs: entry.initTimeoutMs,
+              promptTimeoutMs: entry.promptTimeoutMs,
+              idleTimeoutMs: entry.idleTimeoutMs,
+            },
+          });
+        } else {
+          harness = createHarness({
+            kind: 'acp',
+            settings: this.#settings,
+            ...(this.#acpAgentId !== undefined ? { acpAgentId: this.#acpAgentId } : {}),
+            ...(this.#cwd !== undefined ? { cwd: this.#cwd } : {}),
+          });
+        }
         shouldCloseAfterRun = true;
       }
     } else {
@@ -335,7 +376,7 @@ export class HarnixLiveHarness implements HarnessPort {
               readonlyOnly: true,
             }
           )
-        : createPermissionHandlerForMode(this.#settings[this.#kind].permissionMode);
+        : createPermissionHandlerForMode(this.#permissionModeOverride ?? this.#settings[this.#kind].permissionMode);
 
     const historyMessages = this.#turnInput
       ? undefined

@@ -10,6 +10,8 @@ import {
   createLocalKernelComposition,
   PACKAGE_RUN_SYSTEM_PROMPT,
   type HarnixSettings,
+  type HarnessKind,
+  type HarnessPermissionMode,
   type LiveProviderProgressObserver,
   type LiveProviderRoute,
   type LiveProviderToolExecutor,
@@ -112,6 +114,22 @@ export class PackageTaskInputResolver implements TaskSliceInputResolver {
     const record = await this.tasks.getPackageInput(tenantId, taskId);
     if (record === undefined) throw new Error('TASK_PACKAGE_INPUT_NOT_FOUND');
     return record.assembledInput;
+  }
+}
+
+/** 独立一次性任务输入 resolver：读取 task_standalone_inputs 表的 prompt。 */
+export class StandaloneTaskInputResolver implements TaskSliceInputResolver {
+  constructor(private readonly tasks: Pick<PostgresTaskStore, 'getStandaloneTaskInput'>) {}
+
+  async resolve(inputRef: TaskInputRef, tenantId: string): Promise<string> {
+    const match = /^task-input:\/\/standalone\/([^/]+)\/([^/]+)$/.exec(inputRef);
+    if (!match) throw new Error('TASK_INPUT_REF_UNSUPPORTED');
+    const refTenant = decodeURIComponent(match[1]!);
+    const taskId = decodeURIComponent(match[2]!);
+    if (refTenant !== tenantId) throw new Error('TASK_INPUT_REF_TENANT_MISMATCH');
+    const record = await this.tasks.getStandaloneTaskInput(tenantId, taskId);
+    if (record === undefined) throw new Error('TASK_STANDALONE_INPUT_NOT_FOUND');
+    return record.prompt;
   }
 }
 
@@ -236,20 +254,33 @@ export async function createWorkerRuntime(config = readWorkerRuntimeConfig()): P
         hasRuntimeTools: (capabilityRefs) =>
           capabilityRefs.includes(NET_PROBE_CAPABILITY_REF) || capabilityRefs.includes(SSH_INSPECT_CAPABILITY_REF),
         liveClientFactory: (
-          route: LiveProviderRoute,
+          route: LiveProviderRoute | undefined,
           mode: 'package' | 'chat',
           maxOutputTokens?: number,
           capabilityRefs?: readonly string[],
           onProgress?: LiveProviderProgressObserver,
           validateFinalOutput?: (text: string) => string | undefined,
-          harnixOptions?: { readonly kind?: 'native' | 'pi'; readonly settings?: HarnixSettings }
+          harnixOptions?: {
+            readonly kind?: HarnessKind;
+            readonly settings?: HarnixSettings;
+            readonly acpAgentId?: string;
+            readonly cwd?: string;
+            readonly acpEnv?: Readonly<Record<string, string>>;
+            readonly mcpServers?: readonly unknown[];
+            readonly permissionModeOverride?: HarnessPermissionMode;
+          }
         ) => {
           const bundle = mode === 'package' ? resolveCapabilityBundle(capabilityRefs) : undefined;
           return createLivePackageAgentClient({
-            route,
+            ...(route === undefined ? {} : { route }),
             systemPrompt: mode === 'package' ? PACKAGE_RUN_SYSTEM_PROMPT : CHAT_SLICE_SYSTEM_PROMPT,
             ...(harnixOptions?.kind === undefined ? {} : { kind: harnixOptions.kind }),
             ...(harnixOptions?.settings === undefined ? {} : { settings: harnixOptions.settings }),
+            ...(harnixOptions?.acpAgentId === undefined ? {} : { acpAgentId: harnixOptions.acpAgentId }),
+            ...(harnixOptions?.cwd === undefined ? {} : { cwd: harnixOptions.cwd }),
+            ...(harnixOptions?.acpEnv === undefined ? {} : { acpEnv: harnixOptions.acpEnv }),
+            ...(harnixOptions?.mcpServers === undefined ? {} : { mcpServers: harnixOptions.mcpServers }),
+            ...(harnixOptions?.permissionModeOverride === undefined ? {} : { permissionModeOverride: harnixOptions.permissionModeOverride }),
             ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
             ...(bundle === undefined ? {} : { tools: bundle.tools, executeTool: bundle.executeTool }),
             ...(onProgress === undefined ? {} : { onProgress }),
@@ -259,9 +290,12 @@ export async function createWorkerRuntime(config = readWorkerRuntimeConfig()): P
         ...(canonicalCompatibility === undefined ? {} : { canonicalCompatibility }),
         store: tasks, projectionStore: tasks, outputStore: tasks, inputResolver: new CompositeTaskInputResolver([
           { scheme: 'chat', resolver: new ChatTaskInputResolver(chat) },
-          { scheme: 'package', resolver: new PackageTaskInputResolver(tasks) }
+          { scheme: 'package', resolver: new PackageTaskInputResolver(tasks) },
+          { scheme: 'standalone', resolver: new StandaloneTaskInputResolver(tasks) }
         ]),
         packageInputReader: tasks,
+        standaloneInputReader: tasks,
+        vaultSecrets: tasks,
         // Live 包路径旁路写 canonical_agent_events，供 run-logs API 查询（G-O1）。
         runLogEvents: durableEvents
       }),

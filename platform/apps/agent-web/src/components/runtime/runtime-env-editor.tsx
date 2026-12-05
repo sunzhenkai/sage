@@ -1,0 +1,230 @@
+import { useQuery } from '@tanstack/react-query';
+import { Field, Input, Select, Textarea } from '@/components/ui/input';
+import { api } from '@/lib/api';
+import { useT } from '@/lib/i18n';
+import type { RuntimeHarnessKind, RuntimePermissionMode, TaskRuntimeEnvInput } from '@/lib/types';
+
+const splitCsv = (raw: string): string[] =>
+  raw.split(',').map((s) => s.trim()).filter(Boolean);
+
+const formatEnvLines = (env?: Record<string, string>): string =>
+  env ? Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n') : '';
+
+const parseEnvLines = (raw: string): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) out[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
+  }
+  return out;
+};
+
+export function RuntimeEnvEditor({
+  value,
+  onChange,
+  showProfileSelect = true,
+}: {
+  value: TaskRuntimeEnvInput;
+  onChange: (next: TaskRuntimeEnvInput) => void;
+  showProfileSelect?: boolean;
+}) {
+  const t = useT();
+  const profilesQuery = useQuery({ queryKey: ['runtime-profiles'], queryFn: api.runtimeProfiles.list });
+  const connectionsQuery = useQuery({ queryKey: ['providers', 'connections'], queryFn: api.providers.list });
+  const profiles = profilesQuery.data?.items ?? [];
+  const connections = connectionsQuery.data?.connections ?? [];
+
+  const update = (patch: { [K in keyof TaskRuntimeEnvInput]?: TaskRuntimeEnvInput[K] | undefined }) => {
+    const next: Record<string, unknown> = { ...value };
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined) delete next[k];
+      else next[k] = v;
+    }
+    onChange(next as TaskRuntimeEnvInput);
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      {showProfileSelect ? (
+        <Field label={t('runtimeEnv.profileLabel')}>
+          <Select
+            value={value.profileId ?? ''}
+            onChange={(e) => {
+              const next = { ...value };
+              if (e.target.value) next.profileId = e.target.value;
+              else delete next.profileId;
+              onChange(next);
+            }}
+          >
+            <option value="">{t('runtimeEnv.inheritDefault')}</option>
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>{p.name} ({p.id})</option>
+            ))}
+          </Select>
+        </Field>
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field label={t('runtimeProfiles.harnessLabel')}>
+          <Select
+            value={value.harness?.kind ?? ''}
+            onChange={(e) => {
+              const kind = e.target.value as '' | RuntimeHarnessKind;
+              const nextHarness = {
+                ...(value.harness ?? {}),
+                ...(kind ? { kind } : {}),
+              };
+              if (!kind) delete nextHarness.kind;
+              update({ harness: Object.keys(nextHarness).length ? nextHarness : undefined });
+            }}
+          >
+            <option value="">{t('runtimeEnv.inheritDefault')}</option>
+            <option value="native">native</option>
+            <option value="pi">pi</option>
+            <option value="acp">acp</option>
+          </Select>
+        </Field>
+        <Field label={t('runtimeProfiles.acpAgentLabel')}>
+          <Input
+            value={value.harness?.acpAgentId ?? ''}
+            placeholder="codex / claude-code"
+            onChange={(e) => {
+              const acpAgentId = e.target.value;
+              const nextHarness = {
+                ...(value.harness ?? {}),
+                ...(acpAgentId ? { acpAgentId } : {}),
+              };
+              if (!acpAgentId) delete nextHarness.acpAgentId;
+              update({ harness: Object.keys(nextHarness).length ? nextHarness : undefined });
+            }}
+          />
+        </Field>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field label={t('runtimeProfiles.providerLabel')}>
+          <Select
+            value={value.provider?.connectionId ?? ''}
+            onChange={(e) => {
+              const connectionId = e.target.value;
+              const nextProvider = {
+                ...(value.provider ?? {}),
+                ...(connectionId ? { connectionId } : {}),
+              };
+              if (!connectionId) delete nextProvider.connectionId;
+              update({ provider: Object.keys(nextProvider).length ? nextProvider : undefined });
+            }}
+          >
+            <option value="">{t('runtimeEnv.inheritDefault')}</option>
+            {connections.map((c) => (
+              <option key={c.id} value={c.id}>{c.name} ({c.id})</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label={t('runtimeProfiles.modelLabel')}>
+          <Input
+            value={value.provider?.modelId ?? ''}
+            onChange={(e) => {
+              const modelId = e.target.value;
+              const nextProvider = {
+                ...(value.provider ?? {}),
+                ...(modelId ? { modelId } : {}),
+              };
+              if (!modelId) delete nextProvider.modelId;
+              update({ provider: Object.keys(nextProvider).length ? nextProvider : undefined });
+            }}
+          />
+        </Field>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field label={t('runtimeProfiles.vaultLabel')}>
+          <Input
+            value={(value.vaultSecretNames ?? []).join(', ')}
+            placeholder="secret_a, secret_b"
+            onChange={(e) => {
+              const list = splitCsv(e.target.value);
+              update({ vaultSecretNames: list.length ? list : undefined });
+            }}
+          />
+        </Field>
+        <Field label={t('runtimeProfiles.capabilitiesLabel')}>
+          <Input
+            value={(value.capabilities ?? []).join(', ')}
+            placeholder="capability://net-probe-readonly/v1"
+            onChange={(e) => {
+              const list = splitCsv(e.target.value);
+              update({ capabilities: list.length ? list : undefined });
+            }}
+          />
+        </Field>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Field label={t('runtimeProfiles.permissionModeLabel')}>
+          <Select
+            value={value.executionPolicy?.permissionMode ?? ''}
+            onChange={(e) => {
+              const permissionMode = e.target.value as '' | RuntimePermissionMode;
+              const nextPolicy = {
+                ...(value.executionPolicy ?? {}),
+                ...(permissionMode ? { permissionMode } : {}),
+              };
+              if (!permissionMode) delete nextPolicy.permissionMode;
+              update({ executionPolicy: Object.keys(nextPolicy).length ? nextPolicy : undefined });
+            }}
+          >
+            <option value="">{t('runtimeEnv.inheritDefault')}</option>
+            <option value="readonly">readonly</option>
+            <option value="allow_all">allow_all</option>
+            <option value="deny_all">deny_all</option>
+          </Select>
+        </Field>
+        <Field label={t('runtimeProfiles.maxTurnsLabel')}>
+          <Input
+            type="number"
+            min={1}
+            max={24}
+            value={value.executionPolicy?.maxTurns ?? ''}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              const nextPolicy = { ...(value.executionPolicy ?? {}) };
+              if (e.target.value && Number.isInteger(n) && n >= 1) nextPolicy.maxTurns = n;
+              else delete nextPolicy.maxTurns;
+              update({ executionPolicy: Object.keys(nextPolicy).length ? nextPolicy : undefined });
+            }}
+          />
+        </Field>
+        <Field label={t('runtimeProfiles.maxToolCallsLabel')}>
+          <Input
+            type="number"
+            min={0}
+            max={64}
+            value={value.executionPolicy?.maxToolCalls ?? ''}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              const nextPolicy = { ...(value.executionPolicy ?? {}) };
+              if (e.target.value !== '' && Number.isInteger(n) && n >= 0) nextPolicy.maxToolCalls = n;
+              else delete nextPolicy.maxToolCalls;
+              update({ executionPolicy: Object.keys(nextPolicy).length ? nextPolicy : undefined });
+            }}
+          />
+        </Field>
+      </div>
+
+      <Field label={t('runtimeProfiles.envVarsLabel')}>
+        <Textarea
+          rows={2}
+          value={formatEnvLines(value.envVars)}
+          placeholder="LOG_LEVEL=info"
+          onChange={(e) => {
+            const parsed = parseEnvLines(e.target.value);
+            update({ envVars: Object.keys(parsed).length ? parsed : undefined });
+          }}
+        />
+      </Field>
+    </div>
+  );
+}

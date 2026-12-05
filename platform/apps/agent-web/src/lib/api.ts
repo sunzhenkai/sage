@@ -2,15 +2,15 @@ import { isMock, MockHttpError, mockDownload, mockSend } from './mock';
 import { getSettings } from './settings';
 import type { ChatModelSelection } from './connection-models';
 import type {
-  ApiStatsErrorItem, ApiStatsKeyDetailResponse, ApiStatsKeysResponse, ApiStatsOverview, ApiStatsQuery, ApiStatsRouteItem, ApiStatsRouteSort,
+  AdhocTaskCreate, ApiStatsErrorItem, ApiStatsKeyDetailResponse, ApiStatsKeysResponse, ApiStatsOverview, ApiStatsQuery, ApiStatsRouteItem, ApiStatsRouteSort,
   AppCreateResult, AppDetail, AppDraft, AppRelease, AppReleaseDetail, AppReleaseResult, AppRunDetail, AppRunList, AppSummary,
   CatalogModelPage, CatalogProviderPage, CatalogStatus, ChatRun, HarnixSettings, HarnessDescriptor, HarnessHealthCheckResult, HarnessKind, Message,
   NetProbeRule, NetProbeRuleWrite,
   PackageRunResult, ProviderConnection,
   ProviderConnectionCheck, ProviderConnectionCheckResult, ProviderConnectionModelsQuery, ProviderConnectionModelsResult, ProviderConnectionWrite, RunAgentSettings,
-  RunLogPage, RuntimeProfile, RuntimeProfilePreviewResult, RuntimeProfileWrite, ScheduleDefinition, ScheduleSnapshot, ScheduleTriggerEvent, Session, SessionDetail, SessionList,
+  RunLogPage, RuntimeBindingRecord, RuntimeProfile, RuntimeProfilePreviewResult, RuntimeProfileWrite, ScheduleDefinition, ScheduleSnapshot, ScheduleTriggerEvent, Session, SessionDetail, SessionList,
   SshTarget, SshTargetWrite,
-  TaskArtifact, TaskArtifactList, TaskEvent,
+  TaskArtifact, TaskArtifactList, TaskEvent, TaskRuntimeEnvInput,
   TaskStatus, TaskView, TimelineEvent,
   VaultSecret, VaultSecretWrite
 } from './types';
@@ -159,7 +159,8 @@ export const api = {
     runLogs: (id: string, query: { runId?: string; attemptId?: string; fromSequence?: number; limit?: number } = {}) => request<RunLogPage>('GET', `/v1/tasks/${enc(id)}/run-logs`, { query }),
     signal: (id: string, kind: 'pause' | 'resume') => request<unknown>('POST', `/v1/tasks/${enc(id)}/signals`, { body: { kind } }),
     cancel: (id: string) => request<unknown>('POST', `/v1/tasks/${enc(id)}/cancel`, { body: {} }),
-    retry: (id: string) => request<unknown>('POST', `/v1/tasks/${enc(id)}/retry`, { body: {} })
+    retry: (id: string) => request<unknown>('POST', `/v1/tasks/${enc(id)}/retry`, { body: {} }),
+    createAdhoc: (body: AdhocTaskCreate) => request<TaskView & { inputRef: string }>('POST', '/v1/tasks/adhoc', { body })
   },
 
   apps: {
@@ -184,16 +185,24 @@ export const api = {
       download(`/v1/apps/${enc(id)}/releases/${enc(releaseId)}/export`, { format }),
     runs: (id: string, query: { releaseId?: string | undefined; limit?: number | undefined } = {}) => request<AppRunList>('GET', `/v1/apps/${enc(id)}/runs`, { query }),
     run: (id: string, taskId: string) => request<AppRunDetail>('GET', `/v1/apps/${enc(id)}/runs/${enc(taskId)}`),
+    getRuntimeEnv: (id: string) => request<RuntimeBindingRecord>('GET', `/v1/apps/${enc(id)}/runtime-env`),
+    putRuntimeEnv: (id: string, body: { profileId?: string; override: TaskRuntimeEnvInput }) =>
+      request<RuntimeBindingRecord>('PUT', `/v1/apps/${enc(id)}/runtime-env`, { body }),
   },
   releases: {
-    run: (releaseId: string, body: { task?: string; params?: Record<string, string | number> } = {}) => request<PackageRunResult>('POST', `/v1/releases/${enc(releaseId)}/runs`, { body })
+    run: (releaseId: string, body: { task?: string; params?: Record<string, string | number>; runtimeEnv?: TaskRuntimeEnvInput } = {}) =>
+      request<PackageRunResult>('POST', `/v1/releases/${enc(releaseId)}/runs`, { body })
   },
 
   schedules: {
     list: () => request<{ schedules: ScheduleSnapshot[] }>('GET', '/v1/schedules'),
     get: (id: string) => request<ScheduleSnapshot>('GET', `/v1/schedules/${enc(id)}`),
     triggers: (id: string, limit = 50) => request<{ events: ScheduleTriggerEvent[] }>('GET', `/v1/schedules/${enc(id)}/triggers`, { query: { limit } }),
-    create: (definition: ScheduleDefinition, releaseId: string) => request<ScheduleSnapshot>('POST', '/v1/schedules', { body: { definition, releaseId } }),
+    create: (definition: ScheduleDefinition, releaseId: string, runtimeEnv?: TaskRuntimeEnvInput) =>
+      request<ScheduleSnapshot>('POST', '/v1/schedules', { body: { definition, releaseId, ...(runtimeEnv ? { runtimeEnv } : {}) } }),
+    getRuntimeEnv: (id: string) => request<RuntimeBindingRecord>('GET', `/v1/schedules/${enc(id)}/runtime-env`),
+    putRuntimeEnv: (id: string, body: { profileId?: string; override: TaskRuntimeEnvInput }) =>
+      request<RuntimeBindingRecord>('PUT', `/v1/schedules/${enc(id)}/runtime-env`, { body }),
     action: (id: string, action: 'pause' | 'resume') => request<ScheduleSnapshot>('POST', `/v1/schedules/${enc(id)}/${action}`),
     remove: (id: string) => request<unknown>('DELETE', `/v1/schedules/${enc(id)}`)
   },

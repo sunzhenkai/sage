@@ -77,9 +77,15 @@ export const PACKAGE_RUN_SYSTEM_PROMPT = 'You are executing an agent package run
 export const CHAT_SLICE_SYSTEM_PROMPT = 'You are Sage, a local workspace assistant. Answer the user directly and concisely in the language they use.';
 
 export function createLivePackageAgentClient(options: {
-  readonly route: LiveProviderRoute;
-  readonly kind?: Exclude<HarnessKind, 'acp'>;
+  readonly route?: LiveProviderRoute;
+  readonly kind?: HarnessKind;
   readonly settings?: HarnixSettings;
+  readonly acpAgentId?: string;
+  readonly cwd?: string;
+  readonly mcpServers?: readonly unknown[];
+  readonly acpEnv?: Readonly<Record<string, string>>;
+  readonly permissionModeOverride?: HarnessPermissionMode;
+  readonly allowPreparedSkills?: boolean;
   readonly systemPrompt?: string;
   readonly maxOutputTokens?: number;
   readonly invoker?: LiveProviderInvoker;
@@ -91,12 +97,18 @@ export function createLivePackageAgentClient(options: {
 }): LocalAgentClient {
   return new LocalAgentClient({
     harness: new HarnixLiveHarness({
-      route: options.route,
+      ...(options.route === undefined ? {} : { route: options.route }),
       transcript: [],
       turnInput: true,
       systemPrompt: options.systemPrompt ?? PACKAGE_RUN_SYSTEM_PROMPT,
       ...(options.kind === undefined ? {} : { kind: options.kind }),
       ...(options.settings === undefined ? {} : { settings: options.settings }),
+      ...(options.acpAgentId === undefined ? {} : { acpAgentId: options.acpAgentId }),
+      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+      ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
+      ...(options.acpEnv === undefined ? {} : { acpEnv: options.acpEnv }),
+      ...(options.permissionModeOverride === undefined ? {} : { permissionModeOverride: options.permissionModeOverride }),
+      ...(options.allowPreparedSkills === undefined ? {} : { allowPreparedSkills: options.allowPreparedSkills }),
       ...(options.maxOutputTokens === undefined ? {} : { maxOutputTokens: options.maxOutputTokens }),
       ...(options.invoker === undefined ? {} : { invoker: options.invoker }),
       ...(options.tools === undefined ? {} : { tools: options.tools }),

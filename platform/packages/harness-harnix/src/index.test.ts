@@ -376,4 +376,79 @@ describe('@sage/harness-harnix', () => {
       })
     ).toThrow(HarnixError);
   });
+
+  it('runs isolated single-turn ACP harness with acpEnv and permissionModeOverride without acpPool', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sage-acp-isolated-'));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const scriptPath = join(dir, 'isolated-acp.mjs');
+    await writeFile(
+      scriptPath,
+      [
+        "import readline from 'node:readline';",
+        'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
+        'rl.on("line", (line) => {',
+        '  if (!line.trim()) return;',
+        '  const msg = JSON.parse(line);',
+        '  if (msg.method === "initialize") {',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "iso-acp", version: "1.0.0" } } }) + "\\n");',
+        '  } else if (msg.method === "session/new") {',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "iso-1" } }) + "\\n");',
+        '  } else if (msg.method === "session/prompt") {',
+        '    const text = `env=${process.env.SAGE_TEST_ENV ?? ""} cwd=${msg.params?.cwd ?? process.cwd()}`;',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "iso-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } }) + "\\n");',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } }) + "\\n");',
+        '  }',
+        '});',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const settings = normalizeHarnixSettings({
+      defaultKind: 'acp',
+      acp: {
+        defaultAgentId: 'iso',
+        maxConcurrentSessions: 1,
+        defaults: { readonlyOnly: true, onUnavailable: 'error' },
+        agents: {
+          iso: {
+            id: 'iso',
+            name: 'Isolated ACP',
+            enabled: true,
+            command: process.execPath,
+            args: [scriptPath],
+            envPassthrough: [],
+            cwdPolicy: 'session',
+            initTimeoutMs: 5_000,
+            promptTimeoutMs: 5_000,
+            idleTimeoutMs: 60_000,
+            permission: {
+              mode: 'auto',
+              allowRead: true,
+              allowSearch: true,
+              allowFetch: false,
+              allowWrite: false,
+              allowExecute: false,
+            },
+          },
+        },
+      },
+    });
+
+    const harness = new HarnixLiveHarness({
+      kind: 'acp',
+      settings,
+      acpAgentId: 'iso',
+      cwd: dir,
+      acpEnv: { SAGE_TEST_ENV: 'isolated-ok' },
+      permissionModeOverride: 'allow_all',
+      turnInput: true,
+      transcript: [],
+    });
+
+    const res = await harness.executeTurn(
+      { runId: 'run-iso', input: 'hi', turn: 1, skillRefs: [], remaining: { toolCalls: 4, tokens: 4000 } },
+      new AbortController().signal
+    );
+    expect(res.output).toContain('env=isolated-ok');
+  });
 });

@@ -1276,5 +1276,20 @@ export const en = {
     providerUnavailable: 'Provider unavailable',
     missingVault: 'Missing Vault secrets: {names}',
     deleteConfirm: 'Delete runtime profile "{id}"?'
+  },
+  runtimeEnv: {
+    tab: 'Runtime Env',
+    profileLabel: 'Runtime profile',
+    inheritDefault: 'Inherit default',
+    overrideTitle: 'Runtime environment override',
+    saved: 'Runtime environment saved',
+    snapshotTitle: 'Resolved runtime environment',
+    adhocButton: 'New task',
+    adhocTitle: 'Create one-off task',
+    adhocTitleLabel: 'Task title',
+    adhocTitlePlaceholder: 'e.g. Check service status',
+    adhocPromptLabel: 'Prompt',
+    adhocPromptPlaceholder: 'Describe what the agent should execute...',
+    adhocSubmit: 'Run task'
   }
 } as const;

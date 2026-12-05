@@ -55,7 +55,7 @@ interface RoutingRow extends QueryResultRow {
 }
 interface PackageInputRow extends QueryResultRow {
   tenant_id: string; task_id: string; release_id: string; release_digest: string;
-  assembled_input: string; asset_digests: unknown; run_contract: unknown; created_at: Date | string;
+  assembled_input: string; asset_digests: unknown; run_contract: unknown; resolved_runtime_env: unknown; created_at: Date | string;
 }
 
 interface PackageRunIndexRow extends QueryResultRow {
@@ -646,18 +646,19 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       throw new TaskStoreError('writePackageInput.invalid');
     }
     const inserted = await this.#query('writePackageInput.insert', `INSERT INTO task_package_input
-      (tenant_id, task_id, release_id, release_digest, assembled_input, asset_digests, run_contract, created_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (tenant_id, task_id) DO NOTHING RETURNING tenant_id`,
-    [record.tenantId, record.taskId, record.releaseId, record.releaseDigest, record.assembledInput, json(record.assetDigests), record.runContract === undefined ? null : json(record.runContract), iso(record.createdAt)]);
+      (tenant_id, task_id, release_id, release_digest, assembled_input, asset_digests, run_contract, resolved_runtime_env, created_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (tenant_id, task_id) DO NOTHING RETURNING tenant_id`,
+    [record.tenantId, record.taskId, record.releaseId, record.releaseDigest, record.assembledInput, json(record.assetDigests), record.runContract === undefined ? null : json(record.runContract), record.resolvedRuntimeEnv === undefined ? null : json(record.resolvedRuntimeEnv), iso(record.createdAt)]);
     if (inserted.rowCount === 1) return { status: 'stored' };
     const existing = await this.#query<PackageInputRow>('writePackageInput.get', `SELECT
-      tenant_id, task_id, release_id, release_digest, assembled_input, asset_digests, run_contract, created_at
+      tenant_id, task_id, release_id, release_digest, assembled_input, asset_digests, run_contract, resolved_runtime_env, created_at
       FROM task_package_input WHERE tenant_id=$1 AND task_id=$2`, [record.tenantId, record.taskId]);
     const row = existing.rows[0];
     if (row === undefined) throw new TaskStoreError('writePackageInput.missing');
     if (row.assembled_input !== record.assembledInput || row.release_id !== record.releaseId
       || row.release_digest !== record.releaseDigest || JSON.stringify(row.asset_digests) !== JSON.stringify(record.assetDigests)
-      || JSON.stringify(row.run_contract ?? null) !== JSON.stringify(record.runContract ?? null)) {
+      || JSON.stringify(row.run_contract ?? null) !== JSON.stringify(record.runContract ?? null)
+      || JSON.stringify(row.resolved_runtime_env ?? null) !== JSON.stringify(record.resolvedRuntimeEnv ?? null)) {
       throw new TaskStoreError('writePackageInput.conflict');
     }
     return { status: 'existing' };
@@ -666,13 +667,17 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
   async getPackageInput(tenantId: string, taskId: string): Promise<TaskPackageInputRecord | undefined> {
     if (typeof tenantId !== 'string' || typeof taskId !== 'string') throw new TaskStoreError('getPackageInput.invalid');
     const result = await this.#query<PackageInputRow>('getPackageInput', `SELECT
-      tenant_id, task_id, release_id, release_digest, assembled_input, asset_digests, run_contract, created_at
+      tenant_id, task_id, release_id, release_digest, assembled_input, asset_digests, run_contract, resolved_runtime_env, created_at
       FROM task_package_input WHERE tenant_id=$1 AND task_id=$2`, [tenantId, taskId]);
     const row = result.rows[0];
     if (row === undefined) return undefined;
     const contract = row.run_contract;
     const typedContract = contract !== null && contract !== undefined
       ? contract as NonNullable<TaskPackageInputRecord['runContract']>
+      : undefined;
+    const resolvedEnv = row.resolved_runtime_env;
+    const typedResolvedEnv = resolvedEnv !== null && resolvedEnv !== undefined
+      ? resolvedEnv as ResolvedRuntimeEnvSnapshot
       : undefined;
     const record: TaskPackageInputRecord = {
       tenantId: row.tenant_id,
@@ -682,6 +687,7 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       assembledInput: row.assembled_input,
       assetDigests: row.asset_digests as Readonly<Record<string, string>>,
       ...(typedContract === undefined ? {} : { runContract: typedContract }),
+      ...(typedResolvedEnv === undefined ? {} : { resolvedRuntimeEnv: typedResolvedEnv }),
       createdAt: iso(row.created_at)
     };
     return record;

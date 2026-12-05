@@ -1,9 +1,9 @@
 {
   "schemaVersion": "1",
-  "sourceRevision": "48fe0fa486e8a0101b2e907e137345c4d0194ebe",
-  "sourceDigest": "sha256:6325b1ddfb662be35dd4ed3ffd2dabc67846fe9e26c03bd2e33d340163d5c46b",
+  "sourceRevision": "241515f89a5fb6c1b2283b3799503ccb5d91167c",
+  "sourceDigest": "sha256:681dfd3cbf4a4caf780cc96ac92c432397f690bb0e45b0a42919eb23cdb40056",
   "toolDigest": "sha256:e5f6937ec3396f886d0393bd08b5cb289a16eb4c80ff2c34c253b9a87609d67b",
-  "generatedAt": "2026-12-04T23:52:04.569Z",
+  "generatedAt": "2026-12-05T00:13:40.679Z",
   "caseId": "apgv/boundary/v1/evidence-digest",
   "allowedRoots": [
     "Release",
@@ -224,5 +224,5 @@
   "violations": [],
   "shortestViolationChain": null,
   "status": "PASS",
-  "contentDigest": "sha256:6c3e23764c57e3a2f88c0c2d5bdf186ab1dd2313891e7b767f5bf7005e8adaa4"
+  "contentDigest": "sha256:ce13e24a2dadcc05554913381f00cdab83ded032188938059294dbe2b2164adf"
 }

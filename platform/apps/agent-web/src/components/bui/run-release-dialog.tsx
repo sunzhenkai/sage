@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Play } from 'lucide-react';
+import { ChevronDown, Play } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { RuntimeEnvEditor } from '@/components/runtime/runtime-env-editor';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Field, Input, Select } from '@/components/ui/input';
@@ -9,7 +10,7 @@ import { ErrorState, Mono } from '@/components/ui/misc';
 import { ApiError, api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { isMock } from '@/lib/mock';
-import type { AppManifest, AppRelease } from '@/lib/types';
+import type { AppManifest, AppRelease, TaskRuntimeEnvInput } from '@/lib/types';
 
 export function RunReleaseDialog({ appId, release, manifest, onClose }: {
   appId: string;
@@ -48,11 +49,14 @@ function RunReleaseForm({ appId, release, manifest, onClose }: {
   ])));
   const [validation, setValidation] = useState<string | undefined>();
   const [submitError, setSubmitError] = useState<unknown>();
+  const [showRuntimeEnv, setShowRuntimeEnv] = useState(false);
+  const [runtimeEnv, setRuntimeEnv] = useState<TaskRuntimeEnvInput>({});
 
   const run = useMutation({
     mutationFn: (params: Record<string, string | number>) => api.releases.run(release.releaseId, {
       ...(task === '' ? {} : { task }),
-      ...(Object.keys(params).length === 0 ? {} : { params })
+      ...(Object.keys(params).length === 0 ? {} : { params }),
+      ...(Object.keys(runtimeEnv).length === 0 ? {} : { runtimeEnv })
     }),
     onSuccess: async (result) => {
       await Promise.all([
@@ -144,6 +148,21 @@ function RunReleaseForm({ appId, release, manifest, onClose }: {
           <p className="text-2xs leading-4 text-faint">{t('apps.run.dataSourcesHint')}</p>
         </div>
       ) : null}
+      <div className="rounded-md border border-line bg-surface/50 p-2.5">
+        <button
+          type="button"
+          className="flex w-full items-center justify-between text-xs font-medium text-fg-2"
+          onClick={() => setShowRuntimeEnv((v) => !v)}
+        >
+          <span>{t('runtimeEnv.overrideTitle')}</span>
+          <ChevronDown className={`size-3.5 transition-transform ${showRuntimeEnv ? 'rotate-180' : ''}`} />
+        </button>
+        {showRuntimeEnv ? (
+          <div className="mt-3">
+            <RuntimeEnvEditor value={runtimeEnv} onChange={setRuntimeEnv} />
+          </div>
+        ) : null}
+      </div>
       {validation === undefined ? null : <p className="text-[12.5px] text-red" role="alert">{validation}</p>}
       {submitError === undefined ? null : providerMissing ? (
         <p className="text-[12.5px] text-red" role="alert">

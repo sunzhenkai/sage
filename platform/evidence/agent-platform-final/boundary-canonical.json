@@ -1,9 +1,9 @@
 {
   "schemaVersion": "1",
-  "sourceRevision": "48fe0fa486e8a0101b2e907e137345c4d0194ebe",
-  "sourceDigest": "sha256:ad4f2a0ca7191426598d0747d87e3fd177e927d8314ec5d1a6d033078f3b5284",
+  "sourceRevision": "241515f89a5fb6c1b2283b3799503ccb5d91167c",
+  "sourceDigest": "sha256:286f5be788f82c318268332ba807017ec493e32f725f875fdf7946e54a0af4b4",
   "toolDigest": "sha256:e5f6937ec3396f886d0393bd08b5cb289a16eb4c80ff2c34c253b9a87609d67b",
-  "generatedAt": "2026-12-04T23:52:04.139Z",
+  "generatedAt": "2026-12-05T00:13:40.277Z",
   "caseId": "apgv/boundary/v1/canonical",
   "scannedRoots": [
     "packages/agent-contracts/src",
@@ -117,5 +117,5 @@
   },
   "violations": [],
   "status": "PASS",
-  "contentDigest": "sha256:5f0fea8eabeb943fab3a9e853b056b1b3de75a20b7ea5da10e45f94c78cb59e9"
+  "contentDigest": "sha256:f79585a2ab7a66a9196738111bfea7d3d82d81cccf44e81d215b40b3fc045516"
 }

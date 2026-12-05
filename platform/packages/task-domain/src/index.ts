@@ -1,5 +1,6 @@
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
+import type { ResolvedRuntimeEnvSnapshot } from './runtime-env.js';
 
 const Id = Type.String({ minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]*$' });
 const Timestamp = Type.String({ format: 'date-time' });
@@ -299,18 +300,27 @@ export interface TaskPackageInputRecord {
   readonly assembledInput: string;
   readonly assetDigests: Readonly<Record<string, string>>;
   readonly runContract?: PackageRunContract;
+  readonly resolvedRuntimeEnv?: ResolvedRuntimeEnvSnapshot;
   readonly createdAt: string;
 }
 
 
-/** 包运行 provider 路由解析（准入与 worker 共享的纯函数）：manifest modelRoute 依序精确匹配（model/fallbacks，条目启用且凭据在场，按连接的 models 列表匹配）优先，运行 agent 设置默认兜底；两来源皆不可用返回 undefined（fail-closed）。返回的 modelId 是本次运行实际使用的模型。 */
+/** 包运行 provider 路由解析（准入与 worker 共享的纯函数）：manifest modelRoute 依序精确匹配（优先对齐 provider 名/id + model/fallbacks，其次仅按 model/fallbacks 匹配）优先，运行 agent 设置默认兜底；两来源皆不可用返回 undefined（fail-closed）。返回的 modelId 是本次运行实际使用的模型。 */
 export function resolvePackageRunConnection(
   route: PackageRunContract['modelRoute'],
   registry: readonly ProviderConnectionRecord[],
   settingsConnectionId: string | undefined
 ): { readonly source: 'manifest' | 'settings'; readonly connectionId: string; readonly modelId: string } | undefined {
   if (route !== undefined) {
+    const targetProvider = route.provider?.trim().toLowerCase();
     for (const model of [route.model, ...(route.fallbacks ?? [])]) {
+      if (targetProvider) {
+        const providerMatched = registry.find((item) =>
+          item.enabled && item.credentialPresent &&
+          (item.providerName?.toLowerCase() === targetProvider || item.id.toLowerCase() === targetProvider) &&
+          connectionModels(item).includes(model));
+        if (providerMatched !== undefined) return { source: 'manifest', connectionId: providerMatched.id, modelId: model };
+      }
       const entry = registry.find((item) => item.enabled && item.credentialPresent && connectionModels(item).includes(model));
       if (entry !== undefined) return { source: 'manifest', connectionId: entry.id, modelId: model };
     }
