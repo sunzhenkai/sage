@@ -1,9 +1,9 @@
 {
   "schemaVersion": "1",
-  "sourceRevision": "3400528f3a5f16c3e9b0efb1fd705c4573e6b86d",
-  "sourceDigest": "sha256:ab11a15dda0d988413d287d2f9ff60ab06eba717d4c97b04e19d664b33212616",
+  "sourceRevision": "fc76d7399e73d4a629dc9b9a0dd937fb1b7e8cde",
+  "sourceDigest": "sha256:a3004bd7be9d379216c6edc0f438294c7bfb9473cd341c024e0cd2542690293f",
   "toolDigest": "sha256:e5f6937ec3396f886d0393bd08b5cb289a16eb4c80ff2c34c253b9a87609d67b",
-  "generatedAt": "2026-12-05T00:31:22.086Z",
+  "generatedAt": "2026-12-05T01:10:29.620Z",
   "caseId": "apgv/architecture/v1/runtime-projection",
   "modelDigest": "sha256:b83381ec07e50a4a2a77069adb8f63140e278edd80b54b451db56709cc630a5b",
   "dslDigest": "sha256:98a9343b009d6d35ab84f5b50257129ef94b13ed07a2610bd7652e617f4b4dca",
@@ -15,5 +15,5 @@
   "missingEdges": [],
   "deterministicDigest": "sha256:98a9343b009d6d35ab84f5b50257129ef94b13ed07a2610bd7652e617f4b4dca",
   "status": "PASS",
-  "contentDigest": "sha256:dba9f2d9c07e2e11f43b6f29a1109fe86b51207e418120c89063fffa1b310037"
+  "contentDigest": "sha256:b5ca77d8994dd1dcf1963e343a3cffe77c82513217f84ae5519ecad43c7f7a9a"
 }

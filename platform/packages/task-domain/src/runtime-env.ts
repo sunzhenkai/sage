@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 export const VAULT_SECRET_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/;
 export const RUNTIME_PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const SKILL_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const MCP_SERVER_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const ENV_VAR_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 
 const SENSITIVE_ENV_KEY_PATTERN =
@@ -597,4 +598,61 @@ export function parseSkillFrontmatter(skillMd: string): {
     ...(version ? { version } : {}),
     ...(tags.length > 0 ? { tags } : {}),
   };
+}
+
+export type McpServerTransport = 'streamable-http' | 'sse' | 'stdio';
+
+export interface McpServerToolSummary {
+  readonly name: string;
+  readonly description?: string;
+  readonly inputSchema?: Readonly<Record<string, unknown>>;
+}
+
+export interface McpServerRecord {
+  readonly tenantId: string;
+  readonly id: string;
+  readonly name: string;
+  readonly transport: McpServerTransport;
+  readonly endpointUrl?: string;
+  readonly command?: string;
+  readonly args: readonly string[];
+  readonly headersTemplate: Readonly<Record<string, string>>;
+  readonly envTemplate: Readonly<Record<string, string>>;
+  readonly toolAllowlist: readonly string[];
+  readonly toolDenylist: readonly string[];
+  readonly timeoutMs: number;
+  readonly enabled: boolean;
+  readonly cachedTools: readonly McpServerToolSummary[];
+  readonly lastProbedAt?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly updatedBy?: string;
+}
+
+export interface McpServerWrite {
+  readonly name: string;
+  readonly transport: McpServerTransport;
+  readonly endpointUrl?: string;
+  readonly command?: string;
+  readonly args?: readonly string[];
+  readonly headersTemplate?: Readonly<Record<string, string>>;
+  readonly envTemplate?: Readonly<Record<string, string>>;
+  readonly toolAllowlist?: readonly string[];
+  readonly toolDenylist?: readonly string[];
+  readonly timeoutMs?: number;
+  readonly enabled?: boolean;
+  readonly updatedBy?: string;
+}
+
+export interface McpServerStore {
+  listMcpServers(tenantId: string): Promise<readonly McpServerRecord[]>;
+  getMcpServer(tenantId: string, id: string): Promise<McpServerRecord | undefined>;
+  upsertMcpServer(tenantId: string, id: string, write: McpServerWrite, nowIso: string): Promise<McpServerRecord>;
+  updateMcpServerProbe(
+    tenantId: string,
+    id: string,
+    cachedTools: readonly McpServerToolSummary[],
+    probedAtIso: string
+  ): Promise<McpServerRecord | undefined>;
+  deleteMcpServer(tenantId: string, id: string): Promise<boolean>;
 }

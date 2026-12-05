@@ -470,3 +470,54 @@ export interface RuntimeSkillImportInput {
   assets?: RuntimeSkillAsset[];
   overwrite?: boolean;
 }
+
+export type McpServerTransport = 'streamable-http' | 'sse' | 'stdio';
+
+export interface McpServerToolSummary {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+export interface McpServerRecord {
+  tenantId: string;
+  id: string;
+  name: string;
+  transport: McpServerTransport;
+  endpointUrl?: string;
+  command?: string;
+  args: string[];
+  headersTemplate: Record<string, string>;
+  envTemplate: Record<string, string>;
+  toolAllowlist: string[];
+  toolDenylist: string[];
+  timeoutMs: number;
+  enabled: boolean;
+  cachedTools: McpServerToolSummary[];
+  lastProbedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface McpServerWrite {
+  id?: string;
+  name: string;
+  transport: McpServerTransport;
+  endpointUrl?: string;
+  command?: string;
+  args?: string[];
+  headersTemplate?: Record<string, string>;
+  envTemplate?: Record<string, string>;
+  toolAllowlist?: string[];
+  toolDenylist?: string[];
+  timeoutMs?: number;
+  enabled?: boolean;
+}
+
+export interface McpServerProbeResult {
+  ok: true;
+  latencyMs: number;
+  tools: McpServerToolSummary[];
+  server: McpServerRecord;
+}

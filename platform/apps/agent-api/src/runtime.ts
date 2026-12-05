@@ -42,6 +42,7 @@ import { registerVaultSecretsRoutes } from './vault-secrets-api.js';
 import { registerRuntimeProfilesRoutes } from './runtime-profiles-api.js';
 import { registerRuntimeBindingsRoutes } from './runtime-bindings-api.js';
 import { registerSkillsRoutes } from './skills-api.js';
+import { registerMcpServersRoutes } from './mcp-servers-api.js';
 import { registerNetProbeRulesRoutes } from './net-probe-rules-api.js';
 import { createRunOutputArtifactResolver } from './run-output-resolver.js';
 import { ApiStatsCollector } from './api-stats/collector.js';
@@ -233,6 +234,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
       appBindings: tasks,
       scheduleBindings: tasks,
       runtimeSkills: tasks,
+      mcpServers: tasks,
     };
     registerTaskRoutes(app, controller, {
       tenantId: config.tenantId, authenticator, authorizer: { authorize: (principal, operation) =>
@@ -416,6 +418,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
     registerRuntimeProfilesRoutes(app, { tenantId: config.tenantId, store: tasks, settingsStore: tasks, providerConnections: tasks, vaultSecrets: tasks, authenticator });
     registerRuntimeBindingsRoutes(app, { tenantId: config.tenantId, appBindings: tasks, scheduleBindings: tasks, runtimeProfiles: tasks, authenticator });
     registerSkillsRoutes(app, { tenantId: config.tenantId, store: tasks, authenticator });
+    registerMcpServersRoutes(app, { tenantId: config.tenantId, store: tasks, vaultSecrets: tasks, secretBackend, authenticator });
     registerProviderCatalogRoutes(app, { service: catalogService, store: catalog, manager: catalogManager, authenticator });
     registerMcpRoutes(app, { serviceToken });
     const apiStatsCollector = new ApiStatsCollector({

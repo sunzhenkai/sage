@@ -2,6 +2,7 @@ import {
   resolveConnectionModel,
   resolveRuntimeEnv,
   type AppRuntimeBindingStore,
+  type McpServerStore,
   type ProviderConnectionStore,
   type ResolvedRuntimeEnvSnapshot,
   type RunAgentSettingsStore,
@@ -31,6 +32,7 @@ export interface RuntimeEnvResolverStores {
   readonly appBindings?: Pick<AppRuntimeBindingStore, 'getAppRuntimeBinding'>;
   readonly scheduleBindings?: Pick<ScheduleRuntimeBindingStore, 'getScheduleRuntimeBinding'>;
   readonly runtimeSkills?: Pick<RuntimeSkillStore, 'getRuntimeSkill'>;
+  readonly mcpServers?: Pick<McpServerStore, 'getMcpServer'>;
 }
 
 export interface ResolveAndFreezeInput {
@@ -178,6 +180,27 @@ export async function resolveAndFreezeTaskRuntimeEnv(
         );
       }
       skillDigests[slug] = skill.digest;
+    }
+  }
+
+  // 校验 mcpServerIds 存在且启用
+  if (snapshot.mcpServerIds.length > 0 && stores.mcpServers) {
+    for (const serverId of snapshot.mcpServerIds) {
+      const server = await stores.mcpServers.getMcpServer(tenantId, serverId);
+      if (server === undefined) {
+        throw new RuntimeEnvResolveError(
+          404,
+          'MCP_SERVER_NOT_FOUND',
+          `MCP server '${serverId}' was not found`
+        );
+      }
+      if (!server.enabled) {
+        throw new RuntimeEnvResolveError(
+          409,
+          'MCP_SERVER_DISABLED',
+          `MCP server '${serverId}' is disabled`
+        );
+      }
     }
   }
 

@@ -741,3 +741,4 @@ export * from './ssh-inspect.js';
 export * from './secret-scrubber.js';
 export * from './ssrf-policy.js';
 export * from './skill-tools.js';
+export * from './mcp-client.js';

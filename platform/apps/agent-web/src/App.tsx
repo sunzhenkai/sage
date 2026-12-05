@@ -12,6 +12,7 @@ import { SettingsPage } from './pages/settings';
 import { TaskDetailPage, TasksPage } from './pages/tasks';
 import { RuntimeProfilesPage } from './pages/runtime-profiles';
 import { RuntimeSkillsPage } from './pages/runtime-skills';
+import { RuntimeMcpPage } from './pages/runtime-mcp';
 import { RuntimeVaultPage } from './pages/runtime-vault';
 
 export function App() {
@@ -36,6 +37,7 @@ export function App() {
           <Route path="providers" element={<ProvidersPage />} />
           <Route path="runtime/profiles" element={<RuntimeProfilesPage />} />
           <Route path="runtime/skills" element={<RuntimeSkillsPage />} />
+          <Route path="runtime/mcp" element={<RuntimeMcpPage />} />
           <Route path="runtime/vault" element={<RuntimeVaultPage />} />
           <Route path="settings/harness" element={<Navigate to="/providers" replace />} />
           <Route path="settings/models" element={<Navigate to="/providers" replace />} />

@@ -324,6 +324,7 @@ export async function createWorkerRuntime(config = readWorkerRuntimeConfig()): P
         standaloneInputReader: tasks,
         vaultSecrets: tasks,
         runtimeSkills: tasks,
+        mcpServers: tasks,
         // Live 包路径旁路写 canonical_agent_events，供 run-logs API 查询（G-O1）。
         runLogEvents: durableEvents
       }),

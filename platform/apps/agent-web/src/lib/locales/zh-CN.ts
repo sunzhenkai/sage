@@ -43,6 +43,7 @@ export const zhCN = {
     providers: '供应商',
     runtimeProfiles: '环境模板',
     runtimeSkills: '技能库',
+    runtimeMcp: 'MCP 服务',
     runtimeVault: '凭据库',
     settings: '设置'
   },
@@ -1323,5 +1324,32 @@ export const zhCN = {
     emptyHint: '创建或导入标准 SKILL.md 技能包，供任务或模板绑定使用。',
     deleteConfirm: '确认删除技能“{slug}”？',
     assetsCount: '{count} 个资产'
+  },
+  mcpServers: {
+    title: 'MCP 服务',
+    subtitle: '管理外部 MCP 服务（streamable-http / sse / stdio），支持 {{vault:key}} 模板与工具探针发现。',
+    createButton: '新建 MCP 服务',
+    createTitle: '新建 MCP 服务',
+    editTitle: '编辑 MCP 服务',
+    idLabel: '服务 ID',
+    idPlaceholder: '例如 docs-mcp',
+    nameLabel: '名称',
+    transportLabel: '传输协议',
+    endpointUrlLabel: '服务端点 URL',
+    commandLabel: '启动命令',
+    argsLabel: '命令参数（空格或逗号分隔）',
+    headersLabel: 'Headers 模板（每行 KEY=VALUE，支持 {{vault:key}}）',
+    envLabel: '环境变量模板（每行 KEY=VALUE，支持 {{vault:key}}）',
+    allowlistLabel: '工具白名单（逗号分隔）',
+    denylistLabel: '工具黑名单（逗号分隔）',
+    timeoutMsLabel: '超时（毫秒）',
+    enabledLabel: '启用',
+    probeButton: '探测',
+    probing: '探测中…',
+    toolsCount: '{count} 个工具',
+    probeResult: '已发现 {count} 个工具（耗时 {ms}ms）',
+    emptyTitle: '暂无外部 MCP 服务',
+    emptyHint: '添加外部 MCP 服务，使其工具可用于 native / pi 或 ACP 任务执行。',
+    deleteConfirm: '确认删除 MCP 服务“{id}”？'
   }
 } satisfies DictionaryShape<typeof en>;

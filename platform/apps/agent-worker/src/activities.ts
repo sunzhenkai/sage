@@ -34,13 +34,19 @@ import {
   type AgentSliceResult, type ExecuteAgentSliceInput, type TaskArtifactRef,
   type TaskCommitStore, type TaskInputRef, type TaskProjection, type TaskProjectionStore, type ProviderConnectionStore, type RunAgentSettingsStore, type TaskRunOutputStore,
   type TaskPackageInputRecord, type StandaloneTaskInputStore, type VaultSecretStore, type ResolvedRuntimeEnvSnapshot,
-  type RuntimeSkillStore, type RuntimeSkillRecord, validateSkillAssetPath
+  type RuntimeSkillStore, type RuntimeSkillRecord, validateSkillAssetPath,
+  type McpServerStore, resolveVaultTemplates, RuntimeEnvValidationError
 } from '@sage/task-domain';
 import {
+  LOCAL_EGRESS_ALLOWLIST_ENV,
   SecretScrubber,
+  connectOutboundMcpServer,
   createSkillReadTool,
+  formatAcpMcpServerEntry,
   formatAcpSkillCatalogPrompt,
   formatSkillCatalogPrompt,
+  type OutboundDeploymentMode,
+  type OutboundMcpServerConfig,
   type RuntimeToolBinding,
 } from '@sage/tool-runtime';
 import type { SecretBackend } from '@sage/secret-vault';
@@ -110,6 +116,10 @@ export interface AgentTaskActivityOptions {
   readonly standaloneInputReader?: Pick<StandaloneTaskInputStore, 'getStandaloneTaskInput'>;
   readonly vaultSecrets?: Pick<VaultSecretStore, 'getVaultSecretValue'>;
   readonly runtimeSkills?: Pick<RuntimeSkillStore, 'getRuntimeSkill'>;
+  readonly mcpServers?: Pick<McpServerStore, 'getMcpServer'>;
+  readonly connectMcpServer?: typeof connectOutboundMcpServer;
+  readonly deploymentMode?: OutboundDeploymentMode;
+  readonly localAllowlist?: string;
   readonly leaseMs?: number;
   /** 租约与执行 watchdog 相对 timeoutMs 的宽限毫秒数，防止卡死后无限续租。 */
   readonly leaseHardGraceMs?: number;
@@ -333,6 +343,7 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
         ? await mkdtemp(join(tmpdir(), `sage-acp-${input.taskId.slice(0, 24)}-s${input.sliceNumber}-`))
         : undefined;
       const scrubber = new SecretScrubber();
+      const mcpClosers: Array<() => Promise<void>> = [];
       const cancelExecution = (): void => execution?.cancel();
       signal.addEventListener('abort', cancelExecution, { once: true });
       const heartbeatTimer = setInterval(() => {
@@ -415,6 +426,71 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
             skillSystemPromptSuffix = formatSkillCatalogPrompt(loadedSkills);
           }
         }
+
+        // 解析并桥接外部 MCP Server（native/pi 走 tool-runtime 出站 Client，acp 透传 mcpServers）
+        const acpMcpServers: Array<Record<string, unknown>> = [];
+        if (runtimeSnapshot && runtimeSnapshot.mcpServerIds.length > 0) {
+          if (options.mcpServers === undefined) {
+            throw ApplicationFailure.nonRetryable('MCP_SERVER_STORE_UNAVAILABLE: mcpServers store is unavailable', 'MCP_SERVER_UNAVAILABLE');
+          }
+          const lookupVaultSecret = async (name: string): Promise<string | undefined> => {
+            if (!options.vaultSecrets || !options.secretBackend) return undefined;
+            const sealed = await options.vaultSecrets.getVaultSecretValue(input.tenantId, name);
+            if (!sealed) return undefined;
+            return options.secretBackend.open({ ciphertext: sealed.ciphertext, keyVersion: sealed.keyVersion });
+          };
+          const rawAllowlist = options.localAllowlist ?? process.env[LOCAL_EGRESS_ALLOWLIST_ENV];
+          const urlPolicy = {
+            deploymentMode: options.deploymentMode ?? ('local' as OutboundDeploymentMode),
+            ...(rawAllowlist === undefined ? {} : { localAllowlist: rawAllowlist }),
+          };
+          for (const serverId of runtimeSnapshot.mcpServerIds) {
+            const server = await options.mcpServers.getMcpServer(input.tenantId, serverId);
+            if (server === undefined) {
+              throw ApplicationFailure.nonRetryable(`MCP_SERVER_MISSING: MCP server '${serverId}' was not found`, 'MCP_SERVER_MISSING');
+            }
+            if (!server.enabled) {
+              throw ApplicationFailure.nonRetryable(`MCP_SERVER_DISABLED: MCP server '${serverId}' is disabled`, 'MCP_SERVER_DISABLED');
+            }
+            let resolvedHeaders: Readonly<Record<string, string>>;
+            let resolvedEnv: Readonly<Record<string, string>>;
+            try {
+              const h = await resolveVaultTemplates(server.headersTemplate, lookupVaultSecret);
+              for (const s of h.usedSecrets) scrubber.register(s.name, s.plaintext);
+              resolvedHeaders = h.value;
+
+              const e = await resolveVaultTemplates(server.envTemplate, lookupVaultSecret);
+              for (const s of e.usedSecrets) scrubber.register(s.name, s.plaintext);
+              resolvedEnv = e.value;
+            } catch (cause) {
+              if (cause instanceof RuntimeEnvValidationError) {
+                throw ApplicationFailure.nonRetryable(`${cause.code}: ${cause.message}`, cause.code);
+              }
+              throw cause;
+            }
+            const outboundConfig: OutboundMcpServerConfig = {
+              id: server.id,
+              name: server.name,
+              transport: server.transport,
+              ...(server.endpointUrl ? { endpointUrl: server.endpointUrl } : {}),
+              ...(server.command ? { command: server.command } : {}),
+              args: server.args,
+              headers: resolvedHeaders,
+              env: resolvedEnv,
+              toolAllowlist: server.toolAllowlist,
+              toolDenylist: server.toolDenylist,
+              timeoutMs: server.timeoutMs,
+            };
+            if (effectiveHarnessKind === 'acp') {
+              acpMcpServers.push(formatAcpMcpServerEntry(outboundConfig));
+            } else {
+              const connect = options.connectMcpServer ?? connectOutboundMcpServer;
+              const conn = await connect(outboundConfig, { urlPolicy, scrubber });
+              mcpClosers.push(conn.close);
+              extraTools.push(...conn.bindings);
+            }
+          }
+        }
         const toolsEnabled = (packageCapabilityRefs.length > 0 && options.hasRuntimeTools?.(packageCapabilityRefs) === true) || extraTools.length > 0;
         const resolvedAdapterKind = resolvedConnection === undefined
           ? undefined
@@ -493,6 +569,7 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
             ...(runtimeSnapshot?.harness.acpAgentId === undefined ? {} : { acpAgentId: runtimeSnapshot.harness.acpAgentId }),
             ...(acpWorkDir === undefined ? {} : { cwd: acpWorkDir }),
             ...(Object.keys(acpEnv).length > 0 ? { acpEnv } : {}),
+            ...(acpMcpServers.length > 0 ? { mcpServers: acpMcpServers } : {}),
             ...(runtimeSnapshot?.executionPolicy.permissionMode === undefined ? {} : { permissionModeOverride: runtimeSnapshot.executionPolicy.permissionMode }),
             ...(extraTools.length > 0 ? { extraTools } : {}),
             ...(skillSystemPromptSuffix ? { systemPromptSuffix: skillSystemPromptSuffix } : {}),
@@ -797,6 +874,7 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
       } finally {
         await stopTimersAndReleaseLease();
         signal.removeEventListener('abort', cancelExecution);
+        await Promise.all(mcpClosers.map((close) => close().catch(() => undefined)));
         await rm(outputDir, { recursive: true, force: true }).catch(() => undefined);
         if (acpWorkDir !== undefined) {
           await rm(acpWorkDir, { recursive: true, force: true }).catch(() => undefined);

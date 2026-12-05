@@ -4,7 +4,8 @@ import type { ChatModelSelection } from './connection-models';
 import type {
   AdhocTaskCreate, ApiStatsErrorItem, ApiStatsKeyDetailResponse, ApiStatsKeysResponse, ApiStatsOverview, ApiStatsQuery, ApiStatsRouteItem, ApiStatsRouteSort,
   AppCreateResult, AppDetail, AppDraft, AppRelease, AppReleaseDetail, AppReleaseResult, AppRunDetail, AppRunList, AppSummary,
-  CatalogModelPage, CatalogProviderPage, CatalogStatus, ChatRun, HarnixSettings, HarnessDescriptor, HarnessHealthCheckResult, HarnessKind, Message,
+  CatalogModelPage, CatalogProviderPage, CatalogStatus, ChatRun, HarnixSettings, HarnessDescriptor, HarnessHealthCheckResult, HarnessKind,
+  McpServerProbeResult, McpServerRecord, McpServerWrite, Message,
   NetProbeRule, NetProbeRuleWrite,
   PackageRunResult, ProviderConnection,
   ProviderConnectionCheck, ProviderConnectionCheckResult, ProviderConnectionModelsQuery, ProviderConnectionModelsResult, ProviderConnectionWrite, RunAgentSettings,
@@ -270,5 +271,14 @@ export const api = {
     update: (slug: string, body: Partial<RuntimeSkillWrite>) => request<{ skill: RuntimeSkillRecord }>('PUT', `/v1/skills/${enc(slug)}`, { body }),
     remove: (slug: string) => request<{ deleted: boolean; slug: string }>('DELETE', `/v1/skills/${enc(slug)}`),
     import: (body: RuntimeSkillImportInput) => request<{ skill: RuntimeSkillRecord }>('POST', '/v1/skills/import', { body })
+  },
+
+  mcpServers: {
+    list: () => request<{ items: McpServerRecord[] }>('GET', '/v1/mcp-servers'),
+    get: (id: string) => request<{ server: McpServerRecord }>('GET', `/v1/mcp-servers/${enc(id)}`),
+    create: (body: McpServerWrite & { id: string }) => request<{ server: McpServerRecord }>('POST', '/v1/mcp-servers', { body }),
+    update: (id: string, body: Partial<McpServerWrite>) => request<{ server: McpServerRecord }>('PUT', `/v1/mcp-servers/${enc(id)}`, { body }),
+    remove: (id: string) => request<{ deleted: boolean; id: string }>('DELETE', `/v1/mcp-servers/${enc(id)}`),
+    probe: (id: string) => request<McpServerProbeResult>('POST', `/v1/mcp-servers/${enc(id)}/probe`, { body: {} })
   }
 };

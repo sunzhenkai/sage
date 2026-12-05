@@ -17,7 +17,8 @@ import {
   type AppRuntimeBindingRecord, type AppRuntimeBindingStore, type AppRuntimeBindingWrite,
   type ScheduleRuntimeBindingRecord, type ScheduleRuntimeBindingStore, type ScheduleRuntimeBindingWrite,
   type StandaloneTaskInputRecord, type StandaloneTaskInputStore, type ResolvedRuntimeEnvSnapshot,
-  type RuntimeSkillAsset, type RuntimeSkillRecord, type RuntimeSkillSourceKind, type RuntimeSkillStore, type RuntimeSkillWrite
+  type RuntimeSkillAsset, type RuntimeSkillRecord, type RuntimeSkillSourceKind, type RuntimeSkillStore, type RuntimeSkillWrite,
+  type McpServerRecord, type McpServerStore, type McpServerToolSummary, type McpServerTransport, type McpServerWrite
 } from '@sage/task-domain';
 
 export class TaskStoreError extends Error {
@@ -155,7 +156,8 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       new URL('../../task-domain/migrations/013_net_probe_rules.sql', import.meta.url),
       new URL('../../task-domain/migrations/014_harnix_settings.sql', import.meta.url),
       new URL('../../task-domain/migrations/015_runtime_vault_and_profiles.sql', import.meta.url),
-      new URL('../../task-domain/migrations/016_runtime_skills.sql', import.meta.url)
+      new URL('../../task-domain/migrations/016_runtime_skills.sql', import.meta.url),
+      new URL('../../task-domain/migrations/017_runtime_mcp_servers.sql', import.meta.url)
     ];
     const migrations = (await Promise.all(migrationUrls.map((url) => readFile(url, 'utf8'))))
       .map((sql) => sql.replace(/^\s*BEGIN;\s*/, '').replace(/\s*COMMIT;\s*$/, '').trim());
@@ -1629,6 +1631,129 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       WHERE tenant_id=$1 AND slug=$2 RETURNING slug`, [tenantId, slug]);
     return deleted.rowCount === 1;
   }
+
+  #mapMcpServerRow(row: {
+    tenant_id: string; id: string; name: string; transport: string;
+    endpoint_url: string | null; command: string | null; args: unknown;
+    headers_template: unknown; env_template: unknown;
+    tool_allowlist: string[] | null; tool_denylist: string[] | null;
+    timeout_ms: number; enabled: boolean; cached_tools: unknown;
+    last_probed_at: Date | string | null; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+  }): McpServerRecord {
+    const transport: McpServerTransport =
+      row.transport === 'sse' || row.transport === 'stdio' ? row.transport : 'streamable-http';
+    return {
+      tenantId: row.tenant_id,
+      id: row.id,
+      name: row.name,
+      transport,
+      ...(row.endpoint_url === null ? {} : { endpointUrl: row.endpoint_url }),
+      ...(row.command === null ? {} : { command: row.command }),
+      args: Array.isArray(row.args) ? (row.args as string[]) : [],
+      headersTemplate: (typeof row.headers_template === 'object' && row.headers_template !== null && !Array.isArray(row.headers_template)
+        ? row.headers_template
+        : {}) as Readonly<Record<string, string>>,
+      envTemplate: (typeof row.env_template === 'object' && row.env_template !== null && !Array.isArray(row.env_template)
+        ? row.env_template
+        : {}) as Readonly<Record<string, string>>,
+      toolAllowlist: Array.isArray(row.tool_allowlist) ? row.tool_allowlist : [],
+      toolDenylist: Array.isArray(row.tool_denylist) ? row.tool_denylist : [],
+      timeoutMs: row.timeout_ms,
+      enabled: row.enabled,
+      cachedTools: Array.isArray(row.cached_tools) ? (row.cached_tools as McpServerToolSummary[]) : [],
+      ...(row.last_probed_at === null ? {} : { lastProbedAt: iso(row.last_probed_at) }),
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.updated_at),
+      ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    };
+  }
+
+  async listMcpServers(tenantId: string): Promise<readonly McpServerRecord[]> {
+    const result = await this.#query<{
+      tenant_id: string; id: string; name: string; transport: string;
+      endpoint_url: string | null; command: string | null; args: unknown;
+      headers_template: unknown; env_template: unknown;
+      tool_allowlist: string[] | null; tool_denylist: string[] | null;
+      timeout_ms: number; enabled: boolean; cached_tools: unknown;
+      last_probed_at: Date | string | null; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('listMcpServers', `SELECT tenant_id, id, name, transport, endpoint_url, command, args, headers_template, env_template,
+      tool_allowlist, tool_denylist, timeout_ms, enabled, cached_tools, last_probed_at, created_at, updated_at, updated_by
+      FROM mcp_servers WHERE tenant_id=$1 ORDER BY updated_at DESC, id ASC`, [tenantId]);
+    return result.rows.map((r) => this.#mapMcpServerRow(r));
+  }
+
+  async getMcpServer(tenantId: string, id: string): Promise<McpServerRecord | undefined> {
+    const result = await this.#query<{
+      tenant_id: string; id: string; name: string; transport: string;
+      endpoint_url: string | null; command: string | null; args: unknown;
+      headers_template: unknown; env_template: unknown;
+      tool_allowlist: string[] | null; tool_denylist: string[] | null;
+      timeout_ms: number; enabled: boolean; cached_tools: unknown;
+      last_probed_at: Date | string | null; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('getMcpServer', `SELECT tenant_id, id, name, transport, endpoint_url, command, args, headers_template, env_template,
+      tool_allowlist, tool_denylist, timeout_ms, enabled, cached_tools, last_probed_at, created_at, updated_at, updated_by
+      FROM mcp_servers WHERE tenant_id=$1 AND id=$2`, [tenantId, id]);
+    const row = result.rows[0];
+    return row === undefined ? undefined : this.#mapMcpServerRow(row);
+  }
+
+  async upsertMcpServer(tenantId: string, id: string, write: McpServerWrite, nowIso: string): Promise<McpServerRecord> {
+    const result = await this.#query<{
+      tenant_id: string; id: string; name: string; transport: string;
+      endpoint_url: string | null; command: string | null; args: unknown;
+      headers_template: unknown; env_template: unknown;
+      tool_allowlist: string[] | null; tool_denylist: string[] | null;
+      timeout_ms: number; enabled: boolean; cached_tools: unknown;
+      last_probed_at: Date | string | null; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('upsertMcpServer', `INSERT INTO mcp_servers
+      (tenant_id, id, name, transport, endpoint_url, command, args, headers_template, env_template,
+       tool_allowlist, tool_denylist, timeout_ms, enabled, created_at, updated_at, updated_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14,$14,$15)
+      ON CONFLICT (tenant_id, id) DO UPDATE SET
+        name=EXCLUDED.name, transport=EXCLUDED.transport, endpoint_url=EXCLUDED.endpoint_url,
+        command=EXCLUDED.command, args=EXCLUDED.args, headers_template=EXCLUDED.headers_template,
+        env_template=EXCLUDED.env_template, tool_allowlist=EXCLUDED.tool_allowlist,
+        tool_denylist=EXCLUDED.tool_denylist, timeout_ms=EXCLUDED.timeout_ms, enabled=EXCLUDED.enabled,
+        updated_at=EXCLUDED.updated_at, updated_by=EXCLUDED.updated_by
+      RETURNING tenant_id, id, name, transport, endpoint_url, command, args, headers_template, env_template,
+        tool_allowlist, tool_denylist, timeout_ms, enabled, cached_tools, last_probed_at, created_at, updated_at, updated_by`,
+    [
+      tenantId, id, write.name, write.transport, write.endpointUrl ?? null, write.command ?? null,
+      json(write.args ?? []), json(write.headersTemplate ?? {}), json(write.envTemplate ?? {}),
+      [...(write.toolAllowlist ?? [])], [...(write.toolDenylist ?? [])],
+      write.timeoutMs ?? 15_000, write.enabled ?? true, iso(nowIso), write.updatedBy ?? null,
+    ]);
+    return this.#mapMcpServerRow(result.rows[0]!);
+  }
+
+  async updateMcpServerProbe(
+    tenantId: string,
+    id: string,
+    cachedTools: readonly McpServerToolSummary[],
+    probedAtIso: string
+  ): Promise<McpServerRecord | undefined> {
+    const result = await this.#query<{
+      tenant_id: string; id: string; name: string; transport: string;
+      endpoint_url: string | null; command: string | null; args: unknown;
+      headers_template: unknown; env_template: unknown;
+      tool_allowlist: string[] | null; tool_denylist: string[] | null;
+      timeout_ms: number; enabled: boolean; cached_tools: unknown;
+      last_probed_at: Date | string | null; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('updateMcpServerProbe', `UPDATE mcp_servers
+      SET cached_tools=$3::jsonb, last_probed_at=$4, updated_at=$4
+      WHERE tenant_id=$1 AND id=$2
+      RETURNING tenant_id, id, name, transport, endpoint_url, command, args, headers_template, env_template,
+        tool_allowlist, tool_denylist, timeout_ms, enabled, cached_tools, last_probed_at, created_at, updated_at, updated_by`,
+    [tenantId, id, json(cachedTools), iso(probedAtIso)]);
+    const row = result.rows[0];
+    return row === undefined ? undefined : this.#mapMcpServerRow(row);
+  }
+
+  async deleteMcpServer(tenantId: string, id: string): Promise<boolean> {
+    const deleted = await this.#query('deleteMcpServer', `DELETE FROM mcp_servers
+      WHERE tenant_id=$1 AND id=$2 RETURNING id`, [tenantId, id]);
+    return deleted.rowCount === 1;
+  }
 }
 
 export type {
@@ -1640,4 +1765,5 @@ export type {
   ScheduleRuntimeBindingStore,
   StandaloneTaskInputStore,
   RuntimeSkillStore,
+  McpServerStore,
 };

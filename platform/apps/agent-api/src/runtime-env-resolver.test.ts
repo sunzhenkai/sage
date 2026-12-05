@@ -133,4 +133,17 @@ describe('resolveAndFreezeTaskRuntimeEnv', () => {
       })
     ).rejects.toMatchObject({ status: 404, code: 'RUNTIME_SKILL_NOT_FOUND' });
   });
+
+  it('validates mcpServerIds existence and enabled state', async () => {
+    await expect(
+      resolveAndFreezeTaskRuntimeEnv({
+        tenantId: 'tenant-local',
+        allowUnboundProvider: true,
+        runOverride: { mcpServerIds: ['missing-mcp'] },
+        stores: {
+          mcpServers: { getMcpServer: async () => undefined },
+        },
+      })
+    ).rejects.toMatchObject({ status: 404, code: 'MCP_SERVER_NOT_FOUND' });
+  });
 });

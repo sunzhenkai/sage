@@ -39,6 +39,7 @@ export const en = {
     providers: 'Providers',
     runtimeProfiles: 'Profiles',
     runtimeSkills: 'Skills',
+    runtimeMcp: 'MCP Servers',
     runtimeVault: 'Vault',
     settings: 'Settings'
   },
@@ -1320,5 +1321,32 @@ export const en = {
     emptyHint: 'Create or import a SKILL.md package to bind it to tasks and profiles.',
     deleteConfirm: 'Delete skill "{slug}"?',
     assetsCount: '{count} assets'
+  },
+  mcpServers: {
+    title: 'MCP Servers',
+    subtitle: 'Manage external MCP servers (streamable-http, sse, stdio) with {{vault:key}} templates and tool discovery.',
+    createButton: 'New MCP Server',
+    createTitle: 'Create MCP Server',
+    editTitle: 'Edit MCP Server',
+    idLabel: 'Server ID',
+    idPlaceholder: 'e.g. docs-mcp',
+    nameLabel: 'Display name',
+    transportLabel: 'Transport',
+    endpointUrlLabel: 'Endpoint URL',
+    commandLabel: 'Command',
+    argsLabel: 'Arguments (space or comma separated)',
+    headersLabel: 'Headers template (KEY=VALUE per line, supports {{vault:key}})',
+    envLabel: 'Environment template (KEY=VALUE per line, supports {{vault:key}})',
+    allowlistLabel: 'Tool allowlist (comma-separated)',
+    denylistLabel: 'Tool denylist (comma-separated)',
+    timeoutMsLabel: 'Timeout (ms)',
+    enabledLabel: 'Enabled',
+    probeButton: 'Probe',
+    probing: 'Probing...',
+    toolsCount: '{count} tools',
+    probeResult: 'Discovered {count} tools in {ms}ms',
+    emptyTitle: 'No MCP servers configured',
+    emptyHint: 'Add an external MCP server to expose its tools to native, pi, or ACP task runs.',
+    deleteConfirm: 'Delete MCP server "{id}"?'
   }
 } as const;

@@ -353,4 +353,223 @@ describe('S2 worker runtime-env execution', () => {
     expect(acpDirDuringRun).toBeDefined();
     expect(existsSync(acpDirDuringRun!)).toBe(false);
   });
+
+  it('bridges external MCP servers in native mode (with cleanup) and passes mcpServers in acp mode', async () => {
+    const secretBackend = new LocalAesGcmSecretBackend([randomBytes(32)]);
+    const sealed = secretBackend.seal('mcp-bearer-secret-42');
+    const mcpRecord = {
+      tenantId: 'tenant-local',
+      id: 'docs',
+      name: 'Docs MCP',
+      transport: 'streamable-http' as const,
+      endpointUrl: 'https://mcp.example.invalid/mcp',
+      args: [],
+      headersTemplate: { Authorization: 'Bearer {{vault:mcp_tok}}' },
+      envTemplate: {},
+      toolAllowlist: [],
+      toolDenylist: [],
+      timeoutMs: 15_000,
+      enabled: true,
+      cachedTools: [],
+      createdAt: '2026-12-05T00:00:00Z',
+      updatedAt: '2026-12-05T00:00:00Z',
+    };
+    const commitStore: TaskCommitStore = {
+      claimSlice: async (): Promise<SliceClaim> => ({ status: 'claimed' }),
+      commitSlice: async () => undefined,
+      markEffectUnknown: async () => undefined,
+      markSliceFailed: async () => undefined,
+      cancelSlice: async () => undefined,
+    };
+    const outputStore: TaskRunOutputStore = {
+      writeRunOutput: async () => ({ status: 'stored' }),
+      getRunOutput: async () => undefined,
+    };
+
+    let closedCalled = false;
+    let resolvedHeaderOnConnect: string | undefined;
+    let capturedToolNames: string[] = [];
+
+    const nativeActivities = createAgentTaskActivities({
+      secretBackend,
+      store: commitStore,
+      projectionStore: { writeProjection: async () => undefined },
+      outputStore,
+      inputResolver: { resolve: async () => 'Search docs' },
+      vaultSecrets: {
+        getVaultSecretValue: async (_t, name) =>
+          name === 'mcp_tok' ? { ...sealed, updatedAt: '2026-12-05T00:00:00Z' } : undefined,
+      },
+      mcpServers: { getMcpServer: async () => mcpRecord },
+      connectMcpServer: async (config) => {
+        resolvedHeaderOnConnect = config.headers?.['Authorization'];
+        return {
+          tools: [{ name: 'search' }],
+          bindings: [
+            {
+              name: 'mcp__docs__search',
+              capabilityRef: 'capability://runtime-mcp/v1',
+              description: 'Search',
+              parameters: { type: 'object', properties: {} },
+              execute: async () => ({ content: 'ok', isError: false }),
+            },
+          ],
+          close: async () => {
+            closedCalled = true;
+          },
+        };
+      },
+      providerConnections: {
+        listProviderConnections: async () => [
+          {
+            tenantId: 'tenant-local',
+            id: 'conn-1',
+            name: 'OpenAI',
+            source: 'user',
+            adapterKind: 'openai-compatible',
+            baseUrl: 'https://api.example.invalid/v1',
+            modelId: 'gpt-4o',
+            enabled: true,
+            credentialPresent: true,
+            createdAt: '2026-12-05T00:00:00Z',
+            updatedAt: '2026-12-05T00:00:00Z',
+          },
+        ],
+        getProviderConnection: async () => ({
+          tenantId: 'tenant-local',
+          id: 'conn-1',
+          name: 'OpenAI',
+          source: 'user',
+          adapterKind: 'openai-compatible',
+          baseUrl: 'https://api.example.invalid/v1',
+          modelId: 'gpt-4o',
+          enabled: true,
+          credentialPresent: true,
+          createdAt: '2026-12-05T00:00:00Z',
+          updatedAt: '2026-12-05T00:00:00Z',
+        }),
+        getProviderCredential: async () => ({ ...secretBackend.seal('test-key'), updatedAt: '2026-12-05T00:00:00Z' }),
+      } as unknown as NonNullable<Parameters<typeof createAgentTaskActivities>[0]['providerConnections']>,
+      standaloneInputReader: {
+        getStandaloneTaskInput: async (tenantId, taskId) => ({
+          tenantId,
+          taskId,
+          title: 'Native MCP',
+          prompt: 'Search docs',
+          resolvedSnapshot: {
+            schemaVersion: 'RuntimeEnvSnapshot.v1',
+            harness: { kind: 'native' },
+            provider: { connectionId: 'conn-1', modelId: 'gpt-4o' },
+            skillSlugs: [],
+            mcpServerIds: ['docs'],
+            vaultSecretNames: [],
+            notify: { channelIds: [], onEvents: [], enableAgentTool: false, maxAgentAlerts: 5 },
+            capabilities: [],
+            envVars: {},
+            executionPolicy: {},
+          },
+          createdAt: '2026-12-05T00:00:00Z',
+        }),
+      },
+      liveClientFactory: (route, _mode, _max, _caps, _onProgress, _validate, harnixOptions) => {
+        capturedToolNames = (harnixOptions?.extraTools ?? []).map((t) => t.name);
+        return createLivePackageAgentClient({
+          route: route ?? { adapterKind: 'anthropic', baseUrl: 'https://example.invalid', modelId: 'test', apiKey: 'k' },
+          kind: 'native',
+          ...(harnixOptions?.extraTools
+            ? {
+                tools: harnixOptions.extraTools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })),
+                executeTool: async () => ({ content: '{}', isError: false }),
+              }
+            : {}),
+          invoker: async () => ({ text: 'done', tokens: 2, done: true }),
+        });
+      },
+    });
+
+    const env = new MockActivityEnvironment();
+    const nativeInput: ExecuteAgentSliceInput = {
+      schemaVersion: '1',
+      taskType: 'sage.agent-task.v1',
+      taskId: 'adhoc-native-mcp',
+      tenantId: 'tenant-local',
+      workflowId: 'wf-nm',
+      targetId: 'sage-dev-single',
+      attempt: 1,
+      sliceNumber: 1,
+      inputRef: 'task-input://standalone/tenant-local/adhoc-native-mcp',
+      limits: { maxTurns: 4, maxToolCalls: 8, maxTokens: 4000, timeoutMs: 30_000 },
+    };
+    const nativeRes: AgentSliceResult = await env.run(nativeActivities.executeAgentSlice, nativeInput);
+    expect(nativeRes.outcome).toBe('committed');
+    expect(resolvedHeaderOnConnect).toBe('Bearer mcp-bearer-secret-42');
+    expect(capturedToolNames).toEqual(['mcp__docs__search']);
+    expect(closedCalled).toBe(true);
+
+    // ACP passthrough + scrubber check
+    let capturedAcpMcpServers: readonly unknown[] | undefined;
+    const acpActivities = createAgentTaskActivities({
+      secretBackend,
+      store: commitStore,
+      projectionStore: { writeProjection: async () => undefined },
+      outputStore,
+      inputResolver: { resolve: async () => 'Search docs' },
+      vaultSecrets: {
+        getVaultSecretValue: async (_t, name) =>
+          name === 'mcp_tok' ? { ...sealed, updatedAt: '2026-12-05T00:00:00Z' } : undefined,
+      },
+      mcpServers: { getMcpServer: async () => mcpRecord },
+      standaloneInputReader: {
+        getStandaloneTaskInput: async (tenantId, taskId) => ({
+          tenantId,
+          taskId,
+          title: 'ACP MCP',
+          prompt: 'Search docs',
+          resolvedSnapshot: {
+            schemaVersion: 'RuntimeEnvSnapshot.v1',
+            harness: { kind: 'acp', acpAgentId: 'codex' },
+            provider: {},
+            skillSlugs: [],
+            mcpServerIds: ['docs'],
+            vaultSecretNames: [],
+            notify: { channelIds: [], onEvents: [], enableAgentTool: false, maxAgentAlerts: 5 },
+            capabilities: [],
+            envVars: {},
+            executionPolicy: {},
+          },
+          createdAt: '2026-12-05T00:00:00Z',
+        }),
+      },
+      liveClientFactory: (_route, _mode, _max, _caps, _onProgress, _validate, harnixOptions) => {
+        capturedAcpMcpServers = harnixOptions?.mcpServers;
+        return createLivePackageAgentClient({
+          route: { adapterKind: 'anthropic', baseUrl: 'https://example.invalid', modelId: 'test', apiKey: 'k' },
+          kind: 'native',
+          invoker: async () => ({ text: 'ok', tokens: 2, done: true }),
+        });
+      },
+    });
+    const acpInput: ExecuteAgentSliceInput = {
+      schemaVersion: '1',
+      taskType: 'sage.agent-task.v1',
+      taskId: 'adhoc-acp-mcp',
+      tenantId: 'tenant-local',
+      workflowId: 'wf-am',
+      targetId: 'sage-dev-single',
+      attempt: 1,
+      sliceNumber: 1,
+      inputRef: 'task-input://standalone/tenant-local/adhoc-acp-mcp',
+      limits: { maxTurns: 4, maxToolCalls: 8, maxTokens: 4000, timeoutMs: 30_000 },
+    };
+    const acpRes: AgentSliceResult = await env.run(acpActivities.executeAgentSlice, acpInput);
+    expect(acpRes.outcome).toBe('committed');
+    expect(capturedAcpMcpServers).toEqual([
+      {
+        type: 'http',
+        name: 'docs',
+        url: 'https://mcp.example.invalid/mcp',
+        headers: [{ name: 'Authorization', value: 'Bearer mcp-bearer-secret-42' }],
+      },
+    ]);
+  });
 });
