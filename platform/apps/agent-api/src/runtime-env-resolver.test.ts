@@ -91,4 +91,46 @@ describe('resolveAndFreezeTaskRuntimeEnv', () => {
       })
     ).rejects.toBeInstanceOf(RuntimeEnvResolveError);
   });
+
+  it('validates skillSlugs and freezes skillDigests when runtimeSkills store is provided', async () => {
+    const snapshot = await resolveAndFreezeTaskRuntimeEnv({
+      tenantId: 'tenant-local',
+      allowUnboundProvider: true,
+      runOverride: { skillSlugs: ['ops-check'] },
+      stores: {
+        runtimeSkills: {
+          getRuntimeSkill: async (_t, slug) =>
+            slug === 'ops-check'
+              ? {
+                  tenantId: 'tenant-local',
+                  slug: 'ops-check',
+                  name: 'Ops',
+                  description: '',
+                  version: '1.0.0',
+                  skillMd: '# Ops',
+                  assets: [],
+                  tags: [],
+                  sourceKind: 'manual',
+                  enabled: true,
+                  digest: 'sha256:abc',
+                  createdAt: '2026-12-05T00:00:00Z',
+                  updatedAt: '2026-12-05T00:00:00Z',
+                }
+              : undefined,
+        },
+      },
+    });
+    expect(snapshot.skillDigests).toEqual({ 'ops-check': 'sha256:abc' });
+
+    await expect(
+      resolveAndFreezeTaskRuntimeEnv({
+        tenantId: 'tenant-local',
+        allowUnboundProvider: true,
+        runOverride: { skillSlugs: ['missing-skill'] },
+        stores: {
+          runtimeSkills: { getRuntimeSkill: async () => undefined },
+        },
+      })
+    ).rejects.toMatchObject({ status: 404, code: 'RUNTIME_SKILL_NOT_FOUND' });
+  });
 });

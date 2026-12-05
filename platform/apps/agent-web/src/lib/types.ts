@@ -429,3 +429,44 @@ export interface AdhocTaskCreate {
   taskId?: string;
   runtimeEnv?: TaskRuntimeEnvInput;
 }
+
+export interface RuntimeSkillAsset {
+  path: string;
+  content: string;
+}
+
+export interface RuntimeSkillRecord {
+  tenantId: string;
+  slug: string;
+  name: string;
+  description: string;
+  version: string;
+  skillMd: string;
+  assets: RuntimeSkillAsset[];
+  tags: string[];
+  sourceKind: 'manual' | 'zip' | 'directory';
+  enabled: boolean;
+  digest: string;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface RuntimeSkillWrite {
+  slug?: string;
+  name?: string;
+  description?: string;
+  version?: string;
+  skillMd: string;
+  assets?: RuntimeSkillAsset[];
+  tags?: string[];
+  enabled?: boolean;
+}
+
+export interface RuntimeSkillImportInput {
+  slug?: string;
+  skillMd?: string;
+  archiveBase64?: string;
+  assets?: RuntimeSkillAsset[];
+  overwrite?: boolean;
+}

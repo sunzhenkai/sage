@@ -1,4 +1,4 @@
-import { BarChart3, Boxes, CalendarClock, KeyRound, Layers, ListChecks, MessageSquare, Plug, Settings } from 'lucide-react';
+import { BarChart3, BookOpen, Boxes, CalendarClock, KeyRound, Layers, ListChecks, MessageSquare, Plug, Settings } from 'lucide-react';
 
 /**
  * Sidebar navigation. Labels are dictionary keys, never rendered strings — consumers resolve them
@@ -12,6 +12,7 @@ export const navItems = [
   { to: '/apps', labelKey: 'nav.apps', icon: Boxes, shortcut: 'G A', group: 'agents' },
   { to: '/providers', labelKey: 'nav.providers', icon: Plug, shortcut: 'G M', group: 'runtime' },
   { to: '/runtime/profiles', labelKey: 'nav.runtimeProfiles', icon: Layers, group: 'runtime' },
+  { to: '/runtime/skills', labelKey: 'nav.runtimeSkills', icon: BookOpen, group: 'runtime' },
   { to: '/runtime/vault', labelKey: 'nav.runtimeVault', icon: KeyRound, group: 'runtime' },
   { to: '/settings', labelKey: 'nav.settings', icon: Settings, shortcut: 'G ,', group: 'configure' }
 ] as const;

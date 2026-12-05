@@ -41,6 +41,7 @@ import { registerSshTargetsRoutes } from './ssh-targets-api.js';
 import { registerVaultSecretsRoutes } from './vault-secrets-api.js';
 import { registerRuntimeProfilesRoutes } from './runtime-profiles-api.js';
 import { registerRuntimeBindingsRoutes } from './runtime-bindings-api.js';
+import { registerSkillsRoutes } from './skills-api.js';
 import { registerNetProbeRulesRoutes } from './net-probe-rules-api.js';
 import { createRunOutputArtifactResolver } from './run-output-resolver.js';
 import { ApiStatsCollector } from './api-stats/collector.js';
@@ -231,6 +232,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
       runtimeProfiles: tasks,
       appBindings: tasks,
       scheduleBindings: tasks,
+      runtimeSkills: tasks,
     };
     registerTaskRoutes(app, controller, {
       tenantId: config.tenantId, authenticator, authorizer: { authorize: (principal, operation) =>
@@ -413,6 +415,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
     registerVaultSecretsRoutes(app, { tenantId: config.tenantId, store: tasks, secretBackend, authenticator });
     registerRuntimeProfilesRoutes(app, { tenantId: config.tenantId, store: tasks, settingsStore: tasks, providerConnections: tasks, vaultSecrets: tasks, authenticator });
     registerRuntimeBindingsRoutes(app, { tenantId: config.tenantId, appBindings: tasks, scheduleBindings: tasks, runtimeProfiles: tasks, authenticator });
+    registerSkillsRoutes(app, { tenantId: config.tenantId, store: tasks, authenticator });
     registerProviderCatalogRoutes(app, { service: catalogService, store: catalog, manager: catalogManager, authenticator });
     registerMcpRoutes(app, { serviceToken });
     const apiStatsCollector = new ApiStatsCollector({

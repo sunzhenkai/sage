@@ -8,7 +8,9 @@ import type {
   NetProbeRule, NetProbeRuleWrite,
   PackageRunResult, ProviderConnection,
   ProviderConnectionCheck, ProviderConnectionCheckResult, ProviderConnectionModelsQuery, ProviderConnectionModelsResult, ProviderConnectionWrite, RunAgentSettings,
-  RunLogPage, RuntimeBindingRecord, RuntimeProfile, RuntimeProfilePreviewResult, RuntimeProfileWrite, ScheduleDefinition, ScheduleSnapshot, ScheduleTriggerEvent, Session, SessionDetail, SessionList,
+  RunLogPage, RuntimeBindingRecord, RuntimeProfile, RuntimeProfilePreviewResult, RuntimeProfileWrite,
+  RuntimeSkillImportInput, RuntimeSkillRecord, RuntimeSkillWrite,
+  ScheduleDefinition, ScheduleSnapshot, ScheduleTriggerEvent, Session, SessionDetail, SessionList,
   SshTarget, SshTargetWrite,
   TaskArtifact, TaskArtifactList, TaskEvent, TaskRuntimeEnvInput,
   TaskStatus, TaskView, TimelineEvent,
@@ -259,5 +261,14 @@ export const api = {
     remove: (id: string) => request<{ deleted: boolean; id: string }>('DELETE', `/v1/runtime-profiles/${enc(id)}`),
     preview: (id: string, override?: Record<string, unknown>) =>
       request<RuntimeProfilePreviewResult>('POST', `/v1/runtime-profiles/${enc(id)}/resolve-preview`, { body: override ? { override } : {} })
+  },
+
+  skills: {
+    list: () => request<{ items: RuntimeSkillRecord[] }>('GET', '/v1/skills'),
+    get: (slug: string) => request<{ skill: RuntimeSkillRecord }>('GET', `/v1/skills/${enc(slug)}`),
+    create: (body: RuntimeSkillWrite & { slug: string }) => request<{ skill: RuntimeSkillRecord }>('POST', '/v1/skills', { body }),
+    update: (slug: string, body: Partial<RuntimeSkillWrite>) => request<{ skill: RuntimeSkillRecord }>('PUT', `/v1/skills/${enc(slug)}`, { body }),
+    remove: (slug: string) => request<{ deleted: boolean; slug: string }>('DELETE', `/v1/skills/${enc(slug)}`),
+    import: (body: RuntimeSkillImportInput) => request<{ skill: RuntimeSkillRecord }>('POST', '/v1/skills/import', { body })
   }
 };

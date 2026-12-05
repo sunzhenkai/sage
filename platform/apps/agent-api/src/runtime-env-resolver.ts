@@ -7,6 +7,7 @@ import {
   type RunAgentSettingsStore,
   type RuntimeProfileRecord,
   type RuntimeProfileStore,
+  type RuntimeSkillStore,
   type ScheduleRuntimeBindingStore,
   type TaskRuntimeEnvInput,
 } from '@sage/task-domain';
@@ -29,6 +30,7 @@ export interface RuntimeEnvResolverStores {
   readonly runtimeProfiles?: Pick<RuntimeProfileStore, 'getRuntimeProfile' | 'getDefaultRuntimeProfile'>;
   readonly appBindings?: Pick<AppRuntimeBindingStore, 'getAppRuntimeBinding'>;
   readonly scheduleBindings?: Pick<ScheduleRuntimeBindingStore, 'getScheduleRuntimeBinding'>;
+  readonly runtimeSkills?: Pick<RuntimeSkillStore, 'getRuntimeSkill'>;
 }
 
 export interface ResolveAndFreezeInput {
@@ -155,5 +157,29 @@ export async function resolveAndFreezeTaskRuntimeEnv(
     }
   }
 
-  return snapshot;
+  // 校验并冻结 skillSlugs digest
+  let skillDigests: Record<string, string> | undefined;
+  if (snapshot.skillSlugs.length > 0 && stores.runtimeSkills) {
+    skillDigests = {};
+    for (const slug of snapshot.skillSlugs) {
+      const skill = await stores.runtimeSkills.getRuntimeSkill(tenantId, slug);
+      if (skill === undefined) {
+        throw new RuntimeEnvResolveError(
+          404,
+          'RUNTIME_SKILL_NOT_FOUND',
+          `Runtime skill '${slug}' was not found`
+        );
+      }
+      if (!skill.enabled) {
+        throw new RuntimeEnvResolveError(
+          409,
+          'RUNTIME_SKILL_DISABLED',
+          `Runtime skill '${slug}' is disabled`
+        );
+      }
+      skillDigests[slug] = skill.digest;
+    }
+  }
+
+  return skillDigests ? { ...snapshot, skillDigests } : snapshot;
 }

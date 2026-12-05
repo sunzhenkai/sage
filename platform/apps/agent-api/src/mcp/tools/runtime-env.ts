@@ -192,3 +192,107 @@ export const runtimeBindingTools: readonly ToolDef[] = [
     }),
   },
 ];
+
+export const skillTools: readonly ToolDef[] = [
+  {
+    name: 'skill_list',
+    description: 'List managed runtime skills.',
+    schema: {
+      enabled: z.enum(['true', 'false']).optional(),
+    },
+    build: (a) => ({
+      method: 'GET',
+      path: '/v1/skills',
+      ...(a.enabled === undefined ? {} : { query: { enabled: a.enabled } }),
+    }),
+  },
+  {
+    name: 'skill_create',
+    description: 'Create a managed runtime skill.',
+    schema: {
+      slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+      skillMd: z.string().min(1),
+      name: z.string().optional(),
+      description: z.string().optional(),
+      version: z.string().optional(),
+      tags: z.array(z.string()).optional(),
+      assets: z.array(z.object({ path: z.string(), content: z.string() })).optional(),
+      enabled: z.boolean().optional(),
+    },
+    build: (a) => ({
+      method: 'POST',
+      path: '/v1/skills',
+      body: {
+        slug: a.slug,
+        skillMd: a.skillMd,
+        ...(a.name === undefined ? {} : { name: a.name }),
+        ...(a.description === undefined ? {} : { description: a.description }),
+        ...(a.version === undefined ? {} : { version: a.version }),
+        ...(a.tags === undefined ? {} : { tags: a.tags }),
+        ...(a.assets === undefined ? {} : { assets: a.assets }),
+        ...(a.enabled === undefined ? {} : { enabled: a.enabled }),
+      },
+    }),
+  },
+  {
+    name: 'skill_get',
+    description: 'Get a managed runtime skill by slug.',
+    schema: { slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/) },
+    build: (a) => ({ method: 'GET', path: `/v1/skills/${encodeURIComponent(String(a.slug ?? ''))}` }),
+  },
+  {
+    name: 'skill_update',
+    description: 'Update an existing managed runtime skill by slug.',
+    schema: {
+      slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+      name: z.string().optional(),
+      description: z.string().optional(),
+      version: z.string().optional(),
+      skillMd: z.string().optional(),
+      tags: z.array(z.string()).optional(),
+      assets: z.array(z.object({ path: z.string(), content: z.string() })).optional(),
+      enabled: z.boolean().optional(),
+    },
+    build: (a) => ({
+      method: 'PUT',
+      path: `/v1/skills/${encodeURIComponent(String(a.slug ?? ''))}`,
+      body: {
+        ...(a.name === undefined ? {} : { name: a.name }),
+        ...(a.description === undefined ? {} : { description: a.description }),
+        ...(a.version === undefined ? {} : { version: a.version }),
+        ...(a.skillMd === undefined ? {} : { skillMd: a.skillMd }),
+        ...(a.tags === undefined ? {} : { tags: a.tags }),
+        ...(a.assets === undefined ? {} : { assets: a.assets }),
+        ...(a.enabled === undefined ? {} : { enabled: a.enabled }),
+      },
+    }),
+  },
+  {
+    name: 'skill_delete',
+    description: 'Delete a managed runtime skill by slug.',
+    schema: { slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/) },
+    build: (a) => ({ method: 'DELETE', path: `/v1/skills/${encodeURIComponent(String(a.slug ?? ''))}` }),
+  },
+  {
+    name: 'skill_import',
+    description: 'Import a runtime skill from SKILL.md + assets bundle or base64 ZIP archive.',
+    schema: {
+      slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
+      skillMd: z.string().optional(),
+      archiveBase64: z.string().optional(),
+      assets: z.array(z.object({ path: z.string(), content: z.string() })).optional(),
+      overwrite: z.boolean().optional(),
+    },
+    build: (a) => ({
+      method: 'POST',
+      path: '/v1/skills/import',
+      body: {
+        ...(a.slug === undefined ? {} : { slug: a.slug }),
+        ...(a.skillMd === undefined ? {} : { skillMd: a.skillMd }),
+        ...(a.archiveBase64 === undefined ? {} : { archiveBase64: a.archiveBase64 }),
+        ...(a.assets === undefined ? {} : { assets: a.assets }),
+        ...(a.overwrite === undefined ? {} : { overwrite: a.overwrite }),
+      },
+    }),
+  },
+];

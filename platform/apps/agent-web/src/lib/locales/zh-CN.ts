@@ -42,6 +42,7 @@ export const zhCN = {
     apps: '应用',
     providers: '供应商',
     runtimeProfiles: '环境模板',
+    runtimeSkills: '技能库',
     runtimeVault: '凭据库',
     settings: '设置'
   },
@@ -1294,5 +1295,33 @@ export const zhCN = {
     adhocPromptLabel: '任务提示词',
     adhocPromptPlaceholder: '输入希望智能体执行的具体指令…',
     adhocSubmit: '发起执行'
+  },
+  skills: {
+    title: '技能库',
+    subtitle: '管理可复用的 SKILL.md 技能包，支持按需注入 native / pi 或隔离 ACP 工作区。',
+    createButton: '新建技能',
+    importButton: '导入技能',
+    createTitle: '新建技能',
+    editTitle: '编辑技能',
+    importTitle: '导入技能（SKILL.md / ZIP）',
+    slugLabel: 'Slug 标识',
+    slugPlaceholder: '例如 ops-runbook',
+    nameLabel: '名称',
+    descriptionLabel: '说明',
+    versionLabel: '版本',
+    tagsLabel: '标签（逗号分隔）',
+    enabledLabel: '启用',
+    skillMdLabel: 'SKILL.md 正文',
+    assetsLabel: '附属资产文件',
+    addAsset: '添加资产',
+    assetPathPlaceholder: 'references/guide.md',
+    assetContentPlaceholder: '资产文件内容…',
+    importFileLabel: '上传 .zip 或 SKILL.md',
+    importOverwrite: '若 slug 已存在则覆盖',
+    importSubmit: '导入技能',
+    emptyTitle: '暂无托管技能',
+    emptyHint: '创建或导入标准 SKILL.md 技能包，供任务或模板绑定使用。',
+    deleteConfirm: '确认删除技能“{slug}”？',
+    assetsCount: '{count} 个资产'
   }
 } satisfies DictionaryShape<typeof en>;

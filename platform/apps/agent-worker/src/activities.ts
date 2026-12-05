@@ -1,6 +1,6 @@
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { activityInfo, cancellationSignal, CancelledFailure, ApplicationFailure, heartbeat } from '@temporalio/activity';
 import type { CrossChainTelemetryRecorder } from '@sage/observability';
 import {
@@ -33,9 +33,16 @@ import {
 import {
   type AgentSliceResult, type ExecuteAgentSliceInput, type TaskArtifactRef,
   type TaskCommitStore, type TaskInputRef, type TaskProjection, type TaskProjectionStore, type ProviderConnectionStore, type RunAgentSettingsStore, type TaskRunOutputStore,
-  type TaskPackageInputRecord, type StandaloneTaskInputStore, type VaultSecretStore, type ResolvedRuntimeEnvSnapshot
+  type TaskPackageInputRecord, type StandaloneTaskInputStore, type VaultSecretStore, type ResolvedRuntimeEnvSnapshot,
+  type RuntimeSkillStore, type RuntimeSkillRecord, validateSkillAssetPath
 } from '@sage/task-domain';
-import { SecretScrubber } from '@sage/tool-runtime';
+import {
+  SecretScrubber,
+  createSkillReadTool,
+  formatAcpSkillCatalogPrompt,
+  formatSkillCatalogPrompt,
+  type RuntimeToolBinding,
+} from '@sage/tool-runtime';
 import type { SecretBackend } from '@sage/secret-vault';
 import { resolvePackageRunConnection } from '@sage/task-domain';
 import {
@@ -69,6 +76,9 @@ export interface WorkerHarnixClientOptions {
   readonly acpEnv?: Readonly<Record<string, string>>;
   readonly mcpServers?: readonly unknown[];
   readonly permissionModeOverride?: HarnessPermissionMode;
+  readonly extraTools?: readonly RuntimeToolBinding[];
+  readonly systemPromptSuffix?: string;
+  readonly allowPreparedSkills?: boolean;
 }
 
 export interface AgentTaskActivityOptions {
@@ -99,6 +109,7 @@ export interface AgentTaskActivityOptions {
   readonly packageInputReader?: { getPackageInput(tenantId: string, taskId: string): Promise<TaskPackageInputRecord | undefined> };
   readonly standaloneInputReader?: Pick<StandaloneTaskInputStore, 'getStandaloneTaskInput'>;
   readonly vaultSecrets?: Pick<VaultSecretStore, 'getVaultSecretValue'>;
+  readonly runtimeSkills?: Pick<RuntimeSkillStore, 'getRuntimeSkill'>;
   readonly leaseMs?: number;
   /** 租约与执行 watchdog 相对 timeoutMs 的宽限毫秒数，防止卡死后无限续租。 */
   readonly leaseHardGraceMs?: number;
@@ -357,7 +368,54 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
           ...(runtimeSnapshot?.capabilities ?? []),
         ]);
         const packageCapabilityRefs = [...capabilitySet];
-        const toolsEnabled = packageCapabilityRefs.length > 0 && options.hasRuntimeTools?.(packageCapabilityRefs) === true;
+        const loadedSkills: RuntimeSkillRecord[] = [];
+        const extraTools: RuntimeToolBinding[] = [];
+        let skillSystemPromptSuffix: string | undefined;
+        let allowPreparedSkills = false;
+        if (runtimeSnapshot && runtimeSnapshot.skillSlugs.length > 0) {
+          if (options.runtimeSkills === undefined) {
+            throw ApplicationFailure.nonRetryable('RUNTIME_SKILL_STORE_UNAVAILABLE: runtimeSkills store is unavailable', 'RUNTIME_SKILL_UNAVAILABLE');
+          }
+          for (const slug of runtimeSnapshot.skillSlugs) {
+            const skill = await options.runtimeSkills.getRuntimeSkill(input.tenantId, slug);
+            if (skill === undefined) {
+              throw ApplicationFailure.nonRetryable(`RUNTIME_SKILL_MISSING: Runtime skill '${slug}' was not found`, 'RUNTIME_SKILL_MISSING');
+            }
+            if (!skill.enabled) {
+              throw ApplicationFailure.nonRetryable(`RUNTIME_SKILL_DISABLED: Runtime skill '${slug}' is disabled`, 'RUNTIME_SKILL_DISABLED');
+            }
+            loadedSkills.push(skill);
+          }
+          allowPreparedSkills = true;
+          if (effectiveHarnessKind === 'acp' && acpWorkDir !== undefined) {
+            const acpRoot = resolve(acpWorkDir);
+            for (const skill of loadedSkills) {
+              const skillDir = resolve(acpRoot, '.agents', 'skills', skill.slug);
+              if (!skillDir.startsWith(`${acpRoot}/`)) {
+                throw ApplicationFailure.nonRetryable(`RUNTIME_SKILL_PATH_INVALID: invalid skill slug '${skill.slug}'`, 'RUNTIME_SKILL_PATH_INVALID');
+              }
+              await mkdir(skillDir, { recursive: true });
+              await writeFile(join(skillDir, 'SKILL.md'), skill.skillMd, 'utf8');
+              for (const asset of skill.assets) {
+                const pathErr = validateSkillAssetPath(asset.path);
+                if (pathErr) {
+                  throw ApplicationFailure.nonRetryable(`RUNTIME_SKILL_PATH_INVALID: ${pathErr}`, 'RUNTIME_SKILL_PATH_INVALID');
+                }
+                const targetPath = resolve(skillDir, asset.path);
+                if (!targetPath.startsWith(`${skillDir}/`)) {
+                  throw ApplicationFailure.nonRetryable(`RUNTIME_SKILL_PATH_INVALID: asset '${asset.path}' escapes skill dir`, 'RUNTIME_SKILL_PATH_INVALID');
+                }
+                await mkdir(dirname(targetPath), { recursive: true });
+                await writeFile(targetPath, asset.content, 'utf8');
+              }
+            }
+            skillSystemPromptSuffix = formatAcpSkillCatalogPrompt(loadedSkills);
+          } else {
+            extraTools.push(createSkillReadTool(loadedSkills));
+            skillSystemPromptSuffix = formatSkillCatalogPrompt(loadedSkills);
+          }
+        }
+        const toolsEnabled = (packageCapabilityRefs.length > 0 && options.hasRuntimeTools?.(packageCapabilityRefs) === true) || extraTools.length > 0;
         const resolvedAdapterKind = resolvedConnection === undefined
           ? undefined
           : registry.find((item) => item.id === resolvedConnection.connectionId)?.adapterKind;
@@ -436,6 +494,9 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
             ...(acpWorkDir === undefined ? {} : { cwd: acpWorkDir }),
             ...(Object.keys(acpEnv).length > 0 ? { acpEnv } : {}),
             ...(runtimeSnapshot?.executionPolicy.permissionMode === undefined ? {} : { permissionModeOverride: runtimeSnapshot.executionPolicy.permissionMode }),
+            ...(extraTools.length > 0 ? { extraTools } : {}),
+            ...(skillSystemPromptSuffix ? { systemPromptSuffix: skillSystemPromptSuffix } : {}),
+            ...(allowPreparedSkills ? { allowPreparedSkills: true } : {}),
           }
         );
         if (signal.aborted) throw new CancelledFailure('TASK_SLICE_CANCELLED');

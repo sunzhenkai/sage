@@ -1,4 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
 import { MockActivityEnvironment } from '@temporalio/testing';
 import { describe, expect, it } from 'vitest';
 import { createLivePackageAgentClient } from '@sage/local-runtime';
@@ -160,5 +162,195 @@ describe('S2 worker runtime-env execution', () => {
     expect(writtenOutputs).toHaveLength(1);
     const archivedText = Buffer.from(writtenOutputs[0]!.packageBytes!).toString('latin1');
     expect(archivedText).not.toContain('demo-vault-secret-998877');
+  });
+
+  it('injects skill_read + catalog in native mode and materializes/cleans .agents/skills in acp mode', async () => {
+    const secretBackend = new LocalAesGcmSecretBackend([randomBytes(32)]);
+    const skillRecord = {
+      tenantId: 'tenant-local',
+      slug: 'ops-check',
+      name: 'Ops Check',
+      description: 'Inspect cluster',
+      version: '1.0.0',
+      skillMd: '# Ops Check\nCheck nodes.',
+      assets: [{ path: 'references/checklist.md', content: 'Node check' }],
+      tags: ['ops'],
+      sourceKind: 'manual' as const,
+      enabled: true,
+      digest: 'sha256:123',
+      createdAt: '2026-12-05T00:00:00Z',
+      updatedAt: '2026-12-05T00:00:00Z',
+    };
+    const commitStore: TaskCommitStore = {
+      claimSlice: async (): Promise<SliceClaim> => ({ status: 'claimed' }),
+      commitSlice: async () => undefined,
+      markEffectUnknown: async () => undefined,
+      markSliceFailed: async () => undefined,
+      cancelSlice: async () => undefined,
+    };
+    const outputStore: TaskRunOutputStore = {
+      writeRunOutput: async () => ({ status: 'stored' }),
+      getRunOutput: async () => undefined,
+    };
+
+    // 1. native mode -> skill_read tool + catalog prompt
+    let capturedToolNames: string[] = [];
+    let capturedSuffix: string | undefined;
+    const nativeActivities = createAgentTaskActivities({
+      secretBackend,
+      store: commitStore,
+      projectionStore: { writeProjection: async () => undefined },
+      outputStore,
+      inputResolver: { resolve: async () => 'Run check' },
+      providerConnections: {
+        listProviderConnections: async () => [
+          {
+            tenantId: 'tenant-local',
+            id: 'conn-1',
+            name: 'OpenAI',
+            source: 'user',
+            adapterKind: 'openai-compatible',
+            baseUrl: 'https://api.example.invalid/v1',
+            modelId: 'gpt-4o',
+            enabled: true,
+            credentialPresent: true,
+            createdAt: '2026-12-05T00:00:00Z',
+            updatedAt: '2026-12-05T00:00:00Z',
+          },
+        ],
+        getProviderConnection: async () => ({
+          tenantId: 'tenant-local',
+          id: 'conn-1',
+          name: 'OpenAI',
+          source: 'user',
+          adapterKind: 'openai-compatible',
+          baseUrl: 'https://api.example.invalid/v1',
+          modelId: 'gpt-4o',
+          enabled: true,
+          credentialPresent: true,
+          createdAt: '2026-12-05T00:00:00Z',
+          updatedAt: '2026-12-05T00:00:00Z',
+        }),
+        getProviderCredential: async () => ({ ...secretBackend.seal('test-key'), updatedAt: '2026-12-05T00:00:00Z' }),
+      } as unknown as NonNullable<Parameters<typeof createAgentTaskActivities>[0]['providerConnections']>,
+      standaloneInputReader: {
+        getStandaloneTaskInput: async (tenantId, taskId) => ({
+          tenantId,
+          taskId,
+          title: 'Native skill check',
+          prompt: 'Run check',
+          resolvedSnapshot: {
+            schemaVersion: 'RuntimeEnvSnapshot.v1',
+            harness: { kind: 'native' },
+            provider: { connectionId: 'conn-1', modelId: 'gpt-4o' },
+            skillSlugs: ['ops-check'],
+            mcpServerIds: [],
+            vaultSecretNames: [],
+            notify: { channelIds: [], onEvents: [], enableAgentTool: false, maxAgentAlerts: 5 },
+            capabilities: [],
+            envVars: {},
+            executionPolicy: {},
+          },
+          createdAt: '2026-12-05T00:00:00Z',
+        }),
+      },
+      runtimeSkills: { getRuntimeSkill: async () => skillRecord },
+      liveClientFactory: (route, _mode, _max, _caps, _onProgress, _validate, harnixOptions) => {
+        capturedToolNames = (harnixOptions?.extraTools ?? []).map((t) => t.name);
+        capturedSuffix = harnixOptions?.systemPromptSuffix;
+        return createLivePackageAgentClient({
+          route: route ?? { adapterKind: 'anthropic', baseUrl: 'https://example.invalid', modelId: 'test', apiKey: 'k' },
+          kind: 'native',
+          ...(harnixOptions?.extraTools
+            ? {
+                tools: harnixOptions.extraTools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })),
+                executeTool: async () => ({ content: '{}', isError: false }),
+              }
+            : {}),
+          invoker: async () => ({ text: 'ok', tokens: 3, done: true }),
+        });
+      },
+    });
+    const env = new MockActivityEnvironment();
+    const nativeInput: ExecuteAgentSliceInput = {
+      schemaVersion: '1',
+      taskType: 'sage.agent-task.v1',
+      taskId: 'adhoc-native-skill',
+      tenantId: 'tenant-local',
+      workflowId: 'wf-ns',
+      targetId: 'sage-dev-single',
+      attempt: 1,
+      sliceNumber: 1,
+      inputRef: 'task-input://standalone/tenant-local/adhoc-native-skill',
+      limits: { maxTurns: 4, maxToolCalls: 8, maxTokens: 4000, timeoutMs: 30_000 },
+    };
+    const nativeRes: AgentSliceResult = await env.run(nativeActivities.executeAgentSlice, nativeInput);
+    expect(nativeRes.outcome).toBe('committed');
+    expect(capturedToolNames).toEqual(['skill_read']);
+    expect(capturedSuffix).toContain('ops-check');
+
+    // 2. acp mode -> .agents/skills/ops-check materialized during run and cleaned up after
+    let acpDirDuringRun: string | undefined;
+    let skillMdDuringRun: string | undefined;
+    let assetDuringRun: string | undefined;
+    const acpActivities = createAgentTaskActivities({
+      secretBackend,
+      store: commitStore,
+      projectionStore: { writeProjection: async () => undefined },
+      outputStore,
+      inputResolver: { resolve: async () => 'Run check' },
+      standaloneInputReader: {
+        getStandaloneTaskInput: async (tenantId, taskId) => ({
+          tenantId,
+          taskId,
+          title: 'ACP skill check',
+          prompt: 'Run check',
+          resolvedSnapshot: {
+            schemaVersion: 'RuntimeEnvSnapshot.v1',
+            harness: { kind: 'acp', acpAgentId: 'codex' },
+            provider: {},
+            skillSlugs: ['ops-check'],
+            mcpServerIds: [],
+            vaultSecretNames: [],
+            notify: { channelIds: [], onEvents: [], enableAgentTool: false, maxAgentAlerts: 5 },
+            capabilities: [],
+            envVars: {},
+            executionPolicy: {},
+          },
+          createdAt: '2026-12-05T00:00:00Z',
+        }),
+      },
+      runtimeSkills: { getRuntimeSkill: async () => skillRecord },
+      liveClientFactory: (_route, _mode, _max, _caps, _onProgress, _validate, harnixOptions) => {
+        acpDirDuringRun = harnixOptions?.cwd;
+        if (acpDirDuringRun) {
+          skillMdDuringRun = readFileSync(join(acpDirDuringRun, '.agents', 'skills', 'ops-check', 'SKILL.md'), 'utf8');
+          assetDuringRun = readFileSync(join(acpDirDuringRun, '.agents', 'skills', 'ops-check', 'references', 'checklist.md'), 'utf8');
+        }
+        return createLivePackageAgentClient({
+          route: { adapterKind: 'anthropic', baseUrl: 'https://example.invalid', modelId: 'test', apiKey: 'k' },
+          kind: 'native',
+          invoker: async () => ({ text: 'ok', tokens: 3, done: true }),
+        });
+      },
+    });
+    const acpInput: ExecuteAgentSliceInput = {
+      schemaVersion: '1',
+      taskType: 'sage.agent-task.v1',
+      taskId: 'adhoc-acp-skill',
+      tenantId: 'tenant-local',
+      workflowId: 'wf-as',
+      targetId: 'sage-dev-single',
+      attempt: 1,
+      sliceNumber: 1,
+      inputRef: 'task-input://standalone/tenant-local/adhoc-acp-skill',
+      limits: { maxTurns: 4, maxToolCalls: 8, maxTokens: 4000, timeoutMs: 30_000 },
+    };
+    const acpRes: AgentSliceResult = await env.run(acpActivities.executeAgentSlice, acpInput);
+    expect(acpRes.outcome).toBe('committed');
+    expect(skillMdDuringRun).toBe('# Ops Check\nCheck nodes.');
+    expect(assetDuringRun).toBe('Node check');
+    expect(acpDirDuringRun).toBeDefined();
+    expect(existsSync(acpDirDuringRun!)).toBe(false);
   });
 });

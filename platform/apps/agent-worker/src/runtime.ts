@@ -268,12 +268,37 @@ export async function createWorkerRuntime(config = readWorkerRuntimeConfig()): P
             readonly acpEnv?: Readonly<Record<string, string>>;
             readonly mcpServers?: readonly unknown[];
             readonly permissionModeOverride?: HarnessPermissionMode;
+            readonly extraTools?: readonly RuntimeToolBinding[];
+            readonly systemPromptSuffix?: string;
+            readonly allowPreparedSkills?: boolean;
           }
         ) => {
-          const bundle = mode === 'package' ? resolveCapabilityBundle(capabilityRefs) : undefined;
+          const capBundle = mode === 'package' ? resolveCapabilityBundle(capabilityRefs) : undefined;
+          const extra = harnixOptions?.extraTools ?? [];
+          let mergedTools: readonly LiveProviderToolSpec[] | undefined = capBundle?.tools;
+          let mergedExecute: LiveProviderToolExecutor | undefined = capBundle?.executeTool;
+          if (extra.length > 0) {
+            const extraByName = new Map(extra.map((t) => [t.name, t]));
+            const extraSpecs: LiveProviderToolSpec[] = extra.map((t) => ({
+              name: t.name,
+              description: t.description,
+              parameters: t.parameters,
+            }));
+            mergedTools = [...(capBundle?.tools ?? []), ...extraSpecs];
+            mergedExecute = async (call, signal) => {
+              const extraTool = extraByName.get(call.name);
+              if (extraTool !== undefined) return extraTool.execute(call.arguments, signal);
+              if (capBundle !== undefined) return capBundle.executeTool(call, signal);
+              return { content: JSON.stringify({ ok: false, errorCode: 'TOOL_NOT_GRANTED', message: `Tool '${call.name}' is not granted` }), isError: true };
+            };
+          }
+          const baseSystemPrompt = mode === 'package' ? PACKAGE_RUN_SYSTEM_PROMPT : CHAT_SLICE_SYSTEM_PROMPT;
+          const systemPrompt = harnixOptions?.systemPromptSuffix
+            ? `${baseSystemPrompt}\n\n${harnixOptions.systemPromptSuffix}`
+            : baseSystemPrompt;
           return createLivePackageAgentClient({
             ...(route === undefined ? {} : { route }),
-            systemPrompt: mode === 'package' ? PACKAGE_RUN_SYSTEM_PROMPT : CHAT_SLICE_SYSTEM_PROMPT,
+            systemPrompt,
             ...(harnixOptions?.kind === undefined ? {} : { kind: harnixOptions.kind }),
             ...(harnixOptions?.settings === undefined ? {} : { settings: harnixOptions.settings }),
             ...(harnixOptions?.acpAgentId === undefined ? {} : { acpAgentId: harnixOptions.acpAgentId }),
@@ -281,8 +306,10 @@ export async function createWorkerRuntime(config = readWorkerRuntimeConfig()): P
             ...(harnixOptions?.acpEnv === undefined ? {} : { acpEnv: harnixOptions.acpEnv }),
             ...(harnixOptions?.mcpServers === undefined ? {} : { mcpServers: harnixOptions.mcpServers }),
             ...(harnixOptions?.permissionModeOverride === undefined ? {} : { permissionModeOverride: harnixOptions.permissionModeOverride }),
+            ...(harnixOptions?.allowPreparedSkills === undefined ? {} : { allowPreparedSkills: harnixOptions.allowPreparedSkills }),
             ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
-            ...(bundle === undefined ? {} : { tools: bundle.tools, executeTool: bundle.executeTool }),
+            ...(mergedTools === undefined ? {} : { tools: mergedTools }),
+            ...(mergedExecute === undefined ? {} : { executeTool: mergedExecute }),
             ...(onProgress === undefined ? {} : { onProgress }),
             ...(validateFinalOutput === undefined ? {} : { validateFinalOutput })
           });
@@ -296,6 +323,7 @@ export async function createWorkerRuntime(config = readWorkerRuntimeConfig()): P
         packageInputReader: tasks,
         standaloneInputReader: tasks,
         vaultSecrets: tasks,
+        runtimeSkills: tasks,
         // Live 包路径旁路写 canonical_agent_events，供 run-logs API 查询（G-O1）。
         runLogEvents: durableEvents
       }),

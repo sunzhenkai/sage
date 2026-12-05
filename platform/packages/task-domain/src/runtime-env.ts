@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
+
 export const VAULT_SECRET_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/;
 export const RUNTIME_PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const SKILL_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const ENV_VAR_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 
 const SENSITIVE_ENV_KEY_PATTERN =
@@ -97,6 +100,7 @@ export interface ResolvedRuntimeEnvSnapshot {
     readonly modelId?: string;
   };
   readonly skillSlugs: readonly string[];
+  readonly skillDigests?: Readonly<Record<string, string>>;
   readonly mcpServerIds: readonly string[];
   readonly vaultSecretNames: readonly string[];
   readonly notify: {
@@ -440,5 +444,157 @@ export async function resolveVaultTemplates<T>(
   return {
     value: replaceInValue(input) as T,
     usedSecrets,
+  };
+}
+
+export type RuntimeSkillSourceKind = 'manual' | 'zip' | 'directory';
+
+export interface RuntimeSkillAsset {
+  readonly path: string;
+  readonly content: string;
+}
+
+export interface RuntimeSkillRecord {
+  readonly tenantId: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly description: string;
+  readonly version: string;
+  readonly skillMd: string;
+  readonly assets: readonly RuntimeSkillAsset[];
+  readonly tags: readonly string[];
+  readonly sourceKind: RuntimeSkillSourceKind;
+  readonly enabled: boolean;
+  readonly digest: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly updatedBy?: string;
+}
+
+export interface RuntimeSkillWrite {
+  readonly name: string;
+  readonly description?: string;
+  readonly version?: string;
+  readonly skillMd: string;
+  readonly assets?: readonly RuntimeSkillAsset[];
+  readonly tags?: readonly string[];
+  readonly sourceKind?: RuntimeSkillSourceKind;
+  readonly enabled?: boolean;
+  readonly digest: string;
+  readonly updatedBy?: string;
+}
+
+export interface RuntimeSkillStore {
+  listRuntimeSkills(tenantId: string): Promise<readonly RuntimeSkillRecord[]>;
+  getRuntimeSkill(tenantId: string, slug: string): Promise<RuntimeSkillRecord | undefined>;
+  upsertRuntimeSkill(tenantId: string, slug: string, write: RuntimeSkillWrite, nowIso: string): Promise<RuntimeSkillRecord>;
+  deleteRuntimeSkill(tenantId: string, slug: string): Promise<boolean>;
+}
+
+/** 校验 Skill 附属资产相对路径：禁止绝对路径、`..`、`.`、`\` 与控制字符。 */
+export function validateSkillAssetPath(assetPath: string): string | undefined {
+  if (typeof assetPath !== 'string' || assetPath.length === 0 || assetPath.length > 256) {
+    return 'Asset path must be 1..256 characters';
+  }
+  if (assetPath.startsWith('/') || assetPath.includes('\\')) {
+    return 'Asset path must be a relative POSIX path';
+  }
+  for (let i = 0; i < assetPath.length; i += 1) {
+    const code = assetPath.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return 'Asset path contains control characters';
+    }
+  }
+  const segments = assetPath.split('/');
+  for (const seg of segments) {
+    if (seg.length === 0 || seg === '.' || seg === '..') {
+      return `Invalid path segment in '${assetPath}'`;
+    }
+  }
+  return undefined;
+}
+
+export function computeSkillDigest(skillMd: string, assets: readonly RuntimeSkillAsset[]): string {
+  const hash = createHash('sha256');
+  hash.update('skill_md\0');
+  hash.update(skillMd, 'utf8');
+  const sorted = [...assets].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  for (const asset of sorted) {
+    hash.update('\0asset\0');
+    hash.update(asset.path, 'utf8');
+    hash.update('\0');
+    hash.update(asset.content, 'utf8');
+  }
+  return `sha256:${hash.digest('hex')}`;
+}
+
+export function parseSkillFrontmatter(skillMd: string): {
+  readonly name?: string;
+  readonly description?: string;
+  readonly version?: string;
+  readonly tags?: readonly string[];
+} {
+  const normalized = skillMd.replace(/\r\n/g, '\n');
+  if (!normalized.startsWith('---\n')) return {};
+  const endIdx = normalized.indexOf('\n---', 4);
+  if (endIdx < 0) return {};
+  const block = normalized.slice(4, endIdx);
+  let name: string | undefined;
+  let description: string | undefined;
+  let version: string | undefined;
+  const tags: string[] = [];
+  let inTagsList = false;
+
+  const stripQuotes = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (
+      (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'"))
+    ) {
+      return trimmed.slice(1, -1);
+    }
+    return trimmed;
+  };
+
+  for (const line of block.split('\n')) {
+    if (inTagsList) {
+      const itemMatch = /^\s*-\s+(.+)$/.exec(line);
+      if (itemMatch?.[1]) {
+        const tag = stripQuotes(itemMatch[1]);
+        if (tag) tags.push(tag);
+        continue;
+      }
+      if (/^\s*$/.test(line)) continue;
+      inTagsList = false;
+    }
+    const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+    if (!kv) continue;
+    const key = kv[1]!.toLowerCase();
+    const val = kv[2]!.trim();
+    if (key === 'name' && val) name = stripQuotes(val);
+    else if (key === 'description' && val) description = stripQuotes(val);
+    else if (key === 'version' && val) version = stripQuotes(val);
+    else if (key === 'tags') {
+      if (val.startsWith('[') && val.endsWith(']')) {
+        for (const part of val.slice(1, -1).split(',')) {
+          const tag = stripQuotes(part);
+          if (tag) tags.push(tag);
+        }
+      } else if (!val) {
+        inTagsList = true;
+      } else {
+        for (const part of val.split(',')) {
+          const tag = stripQuotes(part);
+          if (tag) tags.push(tag);
+        }
+      }
+    }
+  }
+
+  return {
+    ...(name ? { name } : {}),
+    ...(description ? { description } : {}),
+    ...(version ? { version } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
   };
 }

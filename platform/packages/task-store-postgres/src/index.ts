@@ -16,7 +16,8 @@ import {
   type RuntimeProfileRecord, type RuntimeProfileStore, type RuntimeProfileWrite, type TaskRuntimeEnvInput,
   type AppRuntimeBindingRecord, type AppRuntimeBindingStore, type AppRuntimeBindingWrite,
   type ScheduleRuntimeBindingRecord, type ScheduleRuntimeBindingStore, type ScheduleRuntimeBindingWrite,
-  type StandaloneTaskInputRecord, type StandaloneTaskInputStore, type ResolvedRuntimeEnvSnapshot
+  type StandaloneTaskInputRecord, type StandaloneTaskInputStore, type ResolvedRuntimeEnvSnapshot,
+  type RuntimeSkillAsset, type RuntimeSkillRecord, type RuntimeSkillSourceKind, type RuntimeSkillStore, type RuntimeSkillWrite
 } from '@sage/task-domain';
 
 export class TaskStoreError extends Error {
@@ -153,7 +154,8 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       new URL('../../task-domain/migrations/012_ssh_targets.sql', import.meta.url),
       new URL('../../task-domain/migrations/013_net_probe_rules.sql', import.meta.url),
       new URL('../../task-domain/migrations/014_harnix_settings.sql', import.meta.url),
-      new URL('../../task-domain/migrations/015_runtime_vault_and_profiles.sql', import.meta.url)
+      new URL('../../task-domain/migrations/015_runtime_vault_and_profiles.sql', import.meta.url),
+      new URL('../../task-domain/migrations/016_runtime_skills.sql', import.meta.url)
     ];
     const migrations = (await Promise.all(migrationUrls.map((url) => readFile(url, 'utf8'))))
       .map((sql) => sql.replace(/^\s*BEGIN;\s*/, '').replace(/\s*COMMIT;\s*$/, '').trim());
@@ -1531,6 +1533,102 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       ...(row.created_by === null ? {} : { createdBy: row.created_by }),
     };
   }
+
+  async listRuntimeSkills(tenantId: string): Promise<readonly RuntimeSkillRecord[]> {
+    const result = await this.#query<{
+      tenant_id: string; slug: string; name: string; description: string; version: string;
+      skill_md: string; assets: unknown; tags: string[] | null; source_kind: string; enabled: boolean;
+      digest: string; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('listRuntimeSkills', `SELECT tenant_id, slug, name, description, version, skill_md, assets, tags, source_kind, enabled, digest, created_at, updated_at, updated_by
+      FROM runtime_skills WHERE tenant_id=$1 ORDER BY updated_at DESC, slug ASC`, [tenantId]);
+    return result.rows.map((row) => ({
+      tenantId: row.tenant_id,
+      slug: row.slug,
+      name: row.name,
+      description: row.description,
+      version: row.version,
+      skillMd: row.skill_md,
+      assets: Array.isArray(row.assets) ? (row.assets as RuntimeSkillAsset[]) : [],
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      sourceKind: (row.source_kind === 'zip' || row.source_kind === 'directory' ? row.source_kind : 'manual') as RuntimeSkillSourceKind,
+      enabled: row.enabled,
+      digest: row.digest,
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.updated_at),
+      ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    }));
+  }
+
+  async getRuntimeSkill(tenantId: string, slug: string): Promise<RuntimeSkillRecord | undefined> {
+    const result = await this.#query<{
+      tenant_id: string; slug: string; name: string; description: string; version: string;
+      skill_md: string; assets: unknown; tags: string[] | null; source_kind: string; enabled: boolean;
+      digest: string; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('getRuntimeSkill', `SELECT tenant_id, slug, name, description, version, skill_md, assets, tags, source_kind, enabled, digest, created_at, updated_at, updated_by
+      FROM runtime_skills WHERE tenant_id=$1 AND slug=$2`, [tenantId, slug]);
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    return {
+      tenantId: row.tenant_id,
+      slug: row.slug,
+      name: row.name,
+      description: row.description,
+      version: row.version,
+      skillMd: row.skill_md,
+      assets: Array.isArray(row.assets) ? (row.assets as RuntimeSkillAsset[]) : [],
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      sourceKind: (row.source_kind === 'zip' || row.source_kind === 'directory' ? row.source_kind : 'manual') as RuntimeSkillSourceKind,
+      enabled: row.enabled,
+      digest: row.digest,
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.updated_at),
+      ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    };
+  }
+
+  async upsertRuntimeSkill(tenantId: string, slug: string, write: RuntimeSkillWrite, nowIso: string): Promise<RuntimeSkillRecord> {
+    const result = await this.#query<{
+      tenant_id: string; slug: string; name: string; description: string; version: string;
+      skill_md: string; assets: unknown; tags: string[] | null; source_kind: string; enabled: boolean;
+      digest: string; created_at: Date | string; updated_at: Date | string; updated_by: string | null;
+    }>('upsertRuntimeSkill', `INSERT INTO runtime_skills
+      (tenant_id, slug, name, description, version, skill_md, assets, tags, source_kind, enabled, digest, created_at, updated_at, updated_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$12,$13)
+      ON CONFLICT (tenant_id, slug) DO UPDATE SET
+        name=EXCLUDED.name, description=EXCLUDED.description, version=EXCLUDED.version,
+        skill_md=EXCLUDED.skill_md, assets=EXCLUDED.assets, tags=EXCLUDED.tags,
+        source_kind=EXCLUDED.source_kind, enabled=EXCLUDED.enabled, digest=EXCLUDED.digest,
+        updated_at=EXCLUDED.updated_at, updated_by=EXCLUDED.updated_by
+      RETURNING tenant_id, slug, name, description, version, skill_md, assets, tags, source_kind, enabled, digest, created_at, updated_at, updated_by`,
+    [
+      tenantId, slug, write.name, write.description ?? '', write.version ?? '1.0.0',
+      write.skillMd, json(write.assets ?? []), [...(write.tags ?? [])],
+      write.sourceKind ?? 'manual', write.enabled ?? true, write.digest, iso(nowIso), write.updatedBy ?? null,
+    ]);
+    const row = result.rows[0]!;
+    return {
+      tenantId: row.tenant_id,
+      slug: row.slug,
+      name: row.name,
+      description: row.description,
+      version: row.version,
+      skillMd: row.skill_md,
+      assets: Array.isArray(row.assets) ? (row.assets as RuntimeSkillAsset[]) : [],
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      sourceKind: (row.source_kind === 'zip' || row.source_kind === 'directory' ? row.source_kind : 'manual') as RuntimeSkillSourceKind,
+      enabled: row.enabled,
+      digest: row.digest,
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.updated_at),
+      ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    };
+  }
+
+  async deleteRuntimeSkill(tenantId: string, slug: string): Promise<boolean> {
+    const deleted = await this.#query('deleteRuntimeSkill', `DELETE FROM runtime_skills
+      WHERE tenant_id=$1 AND slug=$2 RETURNING slug`, [tenantId, slug]);
+    return deleted.rowCount === 1;
+  }
 }
 
 export type {
@@ -1541,4 +1639,5 @@ export type {
   AppRuntimeBindingStore,
   ScheduleRuntimeBindingStore,
   StandaloneTaskInputStore,
+  RuntimeSkillStore,
 };

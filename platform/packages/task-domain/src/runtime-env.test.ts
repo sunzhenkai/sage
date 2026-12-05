@@ -2,9 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import {
   RuntimeEnvValidationError,
+  computeSkillDigest,
+  parseSkillFrontmatter,
   parseVaultTemplateRefs,
   resolveRuntimeEnv,
   resolveVaultTemplates,
+  validateSkillAssetPath,
 } from './runtime-env.js';
 
 describe('015_runtime_vault_and_profiles migration', () => {
@@ -127,5 +130,44 @@ describe('vault templates', () => {
     await expect(
       resolveVaultTemplates('{{vault:missing_key}}', () => undefined)
     ).rejects.toMatchObject({ code: 'VAULT_SECRET_MISSING' });
+  });
+});
+
+describe('runtime skills helpers', () => {
+  it('validates asset relative paths strictly', () => {
+    expect(validateSkillAssetPath('references/guide.md')).toBeUndefined();
+    expect(validateSkillAssetPath('scripts/run.sh')).toBeUndefined();
+    expect(validateSkillAssetPath('../etc/passwd')).toBeDefined();
+    expect(validateSkillAssetPath('/abs/path')).toBeDefined();
+    expect(validateSkillAssetPath('a\\b')).toBeDefined();
+    expect(validateSkillAssetPath('a/./b')).toBeDefined();
+    expect(validateSkillAssetPath('')).toBeDefined();
+  });
+
+  it('parses SKILL.md YAML frontmatter and computes deterministic digest', () => {
+    const md = `---
+name: "Ops Runbook"
+description: Check cluster health
+version: 1.2.0
+tags: [ops, k8s]
+---
+
+# Body`;
+    expect(parseSkillFrontmatter(md)).toEqual({
+      name: 'Ops Runbook',
+      description: 'Check cluster health',
+      version: '1.2.0',
+      tags: ['ops', 'k8s'],
+    });
+    const d1 = computeSkillDigest(md, [
+      { path: 'b.txt', content: '2' },
+      { path: 'a.txt', content: '1' },
+    ]);
+    const d2 = computeSkillDigest(md, [
+      { path: 'a.txt', content: '1' },
+      { path: 'b.txt', content: '2' },
+    ]);
+    expect(d1).toBe(d2);
+    expect(d1).toMatch(/^sha256:[0-9a-f]{64}$/);
   });
 });

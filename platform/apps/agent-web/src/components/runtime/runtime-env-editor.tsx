@@ -33,8 +33,10 @@ export function RuntimeEnvEditor({
   const t = useT();
   const profilesQuery = useQuery({ queryKey: ['runtime-profiles'], queryFn: api.runtimeProfiles.list });
   const connectionsQuery = useQuery({ queryKey: ['providers', 'connections'], queryFn: api.providers.list });
+  const skillsQuery = useQuery({ queryKey: ['runtime-skills'], queryFn: api.skills.list });
   const profiles = profilesQuery.data?.items ?? [];
   const connections = connectionsQuery.data?.connections ?? [];
+  const availableSkills = (skillsQuery.data?.items ?? []).filter((s) => s.enabled);
 
   const update = (patch: { [K in keyof TaskRuntimeEnvInput]?: TaskRuntimeEnvInput[K] | undefined }) => {
     const next: Record<string, unknown> = { ...value };
@@ -161,6 +163,32 @@ export function RuntimeEnvEditor({
           />
         </Field>
       </div>
+
+      {availableSkills.length > 0 ? (
+        <Field label={t('skills.title')}>
+          <div className="flex flex-wrap gap-1.5">
+            {availableSkills.map((skill) => {
+              const selected = (value.skillSlugs ?? []).includes(skill.slug);
+              return (
+                <button
+                  key={skill.slug}
+                  type="button"
+                  onClick={() => {
+                    const current = value.skillSlugs ?? [];
+                    const next = selected ? current.filter((s) => s !== skill.slug) : [...current, skill.slug];
+                    update({ skillSlugs: next.length ? next : undefined });
+                  }}
+                  className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                    selected ? 'border-accent bg-accent-tint text-accent-ink' : 'border-line text-muted hover:text-ink'
+                  }`}
+                >
+                  {skill.name} ({skill.slug})
+                </button>
+              );
+            })}
+          </div>
+        </Field>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Field label={t('runtimeProfiles.permissionModeLabel')}>

@@ -38,6 +38,7 @@ export const en = {
     apps: 'Apps',
     providers: 'Providers',
     runtimeProfiles: 'Profiles',
+    runtimeSkills: 'Skills',
     runtimeVault: 'Vault',
     settings: 'Settings'
   },
@@ -1291,5 +1292,33 @@ export const en = {
     adhocPromptLabel: 'Prompt',
     adhocPromptPlaceholder: 'Describe what the agent should execute...',
     adhocSubmit: 'Run task'
+  },
+  skills: {
+    title: 'Skills',
+    subtitle: 'Manage reusable SKILL.md instruction packages injected into native, pi, or isolated ACP runs.',
+    createButton: 'New skill',
+    importButton: 'Import',
+    createTitle: 'Create Skill',
+    editTitle: 'Edit Skill',
+    importTitle: 'Import Skill (SKILL.md / ZIP)',
+    slugLabel: 'Slug',
+    slugPlaceholder: 'e.g. ops-runbook',
+    nameLabel: 'Name',
+    descriptionLabel: 'Description',
+    versionLabel: 'Version',
+    tagsLabel: 'Tags (comma-separated)',
+    enabledLabel: 'Enabled',
+    skillMdLabel: 'SKILL.md',
+    assetsLabel: 'Supporting assets',
+    addAsset: 'Add asset',
+    assetPathPlaceholder: 'references/guide.md',
+    assetContentPlaceholder: 'Asset content...',
+    importFileLabel: 'Upload .zip or SKILL.md',
+    importOverwrite: 'Overwrite if slug exists',
+    importSubmit: 'Import skill',
+    emptyTitle: 'No managed skills',
+    emptyHint: 'Create or import a SKILL.md package to bind it to tasks and profiles.',
+    deleteConfirm: 'Delete skill "{slug}"?',
+    assetsCount: '{count} assets'
   }
 } as const;
