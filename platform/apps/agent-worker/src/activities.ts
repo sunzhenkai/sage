@@ -62,7 +62,7 @@ import {
   assertDeclaredFiles, injectOutputDirectory, listOutputFiles, packOutputDirectory, writeCompatOutput, OutputArchiveError
 } from '@sage/agent-package-release';
 import {
-  enforceOutputContract, formatOutputContractInstruction, OutputContractViolation, OUTPUT_CONTRACT_VIOLATION_CODE
+  enforceOutputContract, extractDerivedMarkdownOutput, formatOutputContractInstruction, OutputContractViolation, OUTPUT_CONTRACT_VIOLATION_CODE
 } from './output-contract.js';
 import { runTaskAgentPath, type TaskCanonicalCompatibilityOptions } from './task-compatibility.js';
 import { LiveSliceRunLogSession, boundedText, type LiveSliceRunLogFinishDetail, type LiveSliceRunLogOutcome } from './slice-run-log.js';
@@ -786,6 +786,23 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
               materializeBody,
               declaredFiles.length > 0 ? declaredFiles : undefined
             );
+            if (outputContract?.schema !== undefined) {
+              const derivedMd = extractDerivedMarkdownOutput(materializeBody, outputContract);
+              if (derivedMd !== undefined) {
+                const existingFiles = new Set(await listOutputFiles(outputDir));
+                if (!existingFiles.has(derivedMd.fileName)) {
+                  if (derivedMd.fileName.includes('..') || derivedMd.fileName.startsWith('/') || derivedMd.fileName.includes('\\')) {
+                    throw ApplicationFailure.nonRetryable(
+                      `invalid declared output file: ${derivedMd.fileName}`,
+                      'PACKAGE_OUTPUT_MISSING_FILE'
+                    );
+                  }
+                  const targetPath = join(outputDir, derivedMd.fileName);
+                  await mkdir(dirname(targetPath), { recursive: true });
+                  await writeFile(targetPath, derivedMd.content, 'utf8');
+                }
+              }
+            }
           }
         }
         if (declaredFiles.length > 0) {

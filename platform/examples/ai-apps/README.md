@@ -5,7 +5,7 @@
 | 示例包 | 主题 | 说明 |
 |--------|------|------|
 | `github-trending/` | GitHub 热门项目解读 | 分析 trending 项目快照，产出排名解读、亮点与趋势 digest |
-| `finance-briefing/` | 财经简报 | 拉取最新外汇汇率（Frankfurter）与全球主要股指快照（Yahoo Finance），产出结构化财经简报 |
+| `finance-briefing/` | 财经简报（双产物样板） | 拉取最新外汇汇率（Frankfurter）与全球主要股指快照（Yahoo Finance），同时产出结构化 `brief.json` 与人读 `brief.md` |
 | `lifecycle-probe/` | 生命周期探针 | 无 references、无 output.schema.json 的最小包，输出确定性，专用于「创建 → 提交 → 运行 → 产物管理」全链路验证（见下文） |
 
 ## 目录结构（以 finance-briefing 为例）
@@ -152,12 +152,17 @@ curl -sS http://127.0.0.1:9610/v1/apps/finance-briefing/releases -H 'x-authentic
 | 示例 | inputs | dataSources | 输出契约 |
 |------|--------|-------------|----------|
 | `github-trending` | `language`（可选，模型按其过滤快照） | `trending-snapshot`：GitHub Search API「2026 年新建、star 降序 Top 25」 | `trending-digest` 任务绑定 output.schema.json + `report.json` |
-| `finance-briefing` | `focus`（可选，关注的市场/币种） | `fx-rates`：Frankfurter 美元参考汇率；`index-quotes`：Yahoo Finance 七大全球股指 | `finance-brief` 任务绑定 output.schema.json + `brief.json` |
+| `finance-briefing` | `focus`（可选，关注的市场/币种） | `fx-rates`：Frankfurter 美元参考汇率；`index-quotes`：Yahoo Finance 七大全球股指 | `finance-brief` 任务绑定 `output.schema.json` + `[brief.json, brief.md]` 双产物 |
 | `lifecycle-probe` | — | — | 固定自检报告，逐字可断言 |
 
 - 发起运行请求体为 `{ task?, params? }`；旧自由文本 `input` 字段返回 `410 INPUT_REMOVED`。
 - 留空的参数由服务端按声明默认值补齐。
 - **产物物化（Live 路径）**：包运行 harness 为单轮纯文本、无写盘工具。若 `SAGE_OUTPUT_DIR` 为空，平台把模型回复正文物化为首个 `output.files`（无声明时为 `output.md`）。声明了 `output.schema` 时，物化前对正文做 JSON Schema 子集强制校验（不符 → `PACKAGE_OUTPUT_CONTRACT_VIOLATION`）；目录里已有文件时不改写、也不再对正文套 schema。
+- **样板约定：双产物（JSON + Markdown）**：以 `finance-briefing/` 为可直接照抄的样板——同时交付机器可读 JSON 与人读 Markdown，无需平台侧专用渲染器或写盘工具：
+  1. `app.yaml` 中将任务的 `output.files` 声明为 `[brief.json, brief.md]`（首个为 schema 校验目标，后续首个 `.md` 为人读稿）。
+  2. `output.schema.json` 在 `properties` 与 `required` 中加入 `"markdown": { "type": "string" }`。
+  3. `prompts/system.md` 要求模型只输出单个合法 JSON，并明确 `markdown` 含完整排版且与结构化字段数值一致；`references/` 补充撰写与排版规范（注意：源包根只允许 `app.yaml` / `output.schema.json` / `prompts/*.md` / `references/*.md`，不要在子包根放未声明文件）。
+  4. Live 物化时，平台校验 schema 并写入首文件（`brief.json`）后，自动将 JSON 根上的非空字符串 `markdown` 写入首个缺失的 `.md`（`brief.md`），且保留 JSON 中的 `markdown` 字段；若缺少 `markdown` 或类型非字符串/为空，以 `PACKAGE_OUTPUT_CONTRACT_VIOLATION` 失败（单文件包行为不变；多文件但尾文件非 `.md` 仍按 `PACKAGE_OUTPUT_MISSING_FILE` 失败）。
 - 数据源获取走受控出口白名单：agent-api env `SAGE_PACKAGE_SNAPSHOT_EGRESS_ALLOWLIST`（local compose 已配置 `api.github.com`、`api.frankfurter.dev`、`query1.finance.yahoo.com`；缺省即全拒绝，声明了数据源的运行会以 `PACKAGE_SNAPSHOT_SOURCE_UNAVAILABLE` 稳定失败）。
 - **运行结果文件（RunResult.v1）**：每次运行额外产出平台保留的 `run-result.json`（`schemaVersion` / `taskId` / `releaseId` / `status` / `files` 产物清单 / `failureCode` / `finishedAt`），由 worker 生成并按内置 schema 自检；失败运行也产出最小形态（仅状态与失败原因）。产物包内业务文件同名时被平台生成覆盖。经 `GET /v1/tasks/<taskId>/artifacts` 以 `#file/run-result.json` 取回。
 - 已知限制：数据源 URL 为静态地址（无日期/参数模板）。github-trending 以「2026 年新建」为口径；finance-briefing 的两个数据源均声明 `markMissing`（源不可达时降级为缺失标注而非整体失败，汇率数据按 ECB 口径仅工作日更新）；动态时间窗需要后续的 URL 模板契约。`skillRefs` / `capabilityRefs` 目前为声明字段，运行时取数走 dataSources egress，不加载独立 skill/capability 包。

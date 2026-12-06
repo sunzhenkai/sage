@@ -52,18 +52,37 @@ function extractEmbeddedJsonFence(text: string): string | undefined {
   return blocks.length === 1 ? blocks[0]!.body : undefined;
 }
 
+/**
+ * 若声明了 schema 且 output.files 除首文件外还声明了 `.md` 文件，返回首个待从 JSON `markdown` 字段派生的 `.md` 文件名。
+ */
+export function findDerivedMarkdownFile(contract: PackageRunContract): string | undefined {
+  if (contract.schema === undefined) return undefined;
+  const files = contract.files ?? [];
+  if (files.length < 2) return undefined;
+  return files.slice(1).find((name) => name.toLowerCase().endsWith('.md'));
+}
+
 /** 将包运行声明的 JSON Schema 注入模型输入，明确无文件工具时直接输出符合契约的纯 JSON。 */
 export function formatOutputContractInstruction(contract: PackageRunContract): string | undefined {
   if (contract.schema === undefined) return undefined;
   const targetFile = contract.files?.[0] ?? 'report.json';
-  return [
+  const derivedMdFile = findDerivedMarkdownFile(contract);
+  const lines = [
     '## Output Contract (REQUIRED)',
     `If no filesystem write tool is available, do NOT try to write to SAGE_OUTPUT_DIR; return ONLY a single valid JSON value matching the JSON Schema below (the platform will materialize your final response into \`${targetFile}\`).`,
+  ];
+  if (derivedMdFile !== undefined) {
+    lines.push(
+      `Because the task also declares \`${derivedMdFile}\`, include a non-empty top-level string property \`markdown\` in that JSON object; the platform will materialize its value into \`${derivedMdFile}\` automatically.`
+    );
+  }
+  lines.push(
     'Do NOT include any prose, apology, or commentary before or after the JSON.',
     '```json',
     contract.schema.trim(),
     '```'
-  ].join('\n');
+  );
+  return lines.join('\n');
 }
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { readonly [key: string]: JsonValue };
@@ -146,5 +165,40 @@ export function enforceOutputContract(rawOutput: string, contract: PackageRunCon
   }
   const violations = validateJsonSchemaSubset(instance, schema);
   if (violations.length > 0) throw new OutputContractViolation(violations.join('; '));
+  const derivedMdFile = findDerivedMarkdownFile(contract);
+  if (derivedMdFile !== undefined) {
+    const markdownValue =
+      typeof instance === 'object' && instance !== null && !Array.isArray(instance)
+        ? (instance as Readonly<Record<string, JsonValue>>).markdown
+        : undefined;
+    if (typeof markdownValue !== 'string' || markdownValue.trim().length === 0) {
+      throw new OutputContractViolation(
+        `missing or invalid top-level string 'markdown' required to materialize '${derivedMdFile}'`
+      );
+    }
+  }
   return JSON.stringify(instance, null, 2);
+}
+
+/**
+ * 从已通过 `enforceOutputContract` 校验的 JSON 文本中提取派生 `.md` 产物（若契约声明）。
+ * 仅用于 Live 无文件写盘路径；不从原 JSON 中删除 `markdown` 字段。
+ */
+export function extractDerivedMarkdownOutput(
+  validatedJson: string,
+  contract: PackageRunContract
+): { readonly fileName: string; readonly content: string } | undefined {
+  const fileName = findDerivedMarkdownFile(contract);
+  if (fileName === undefined) return undefined;
+  const parsed = JSON.parse(validatedJson) as JsonValue;
+  const markdownValue =
+    typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Readonly<Record<string, JsonValue>>).markdown
+      : undefined;
+  if (typeof markdownValue !== 'string' || markdownValue.trim().length === 0) {
+    throw new OutputContractViolation(
+      `missing or invalid top-level string 'markdown' required to materialize '${fileName}'`
+    );
+  }
+  return { fileName, content: markdownValue };
 }

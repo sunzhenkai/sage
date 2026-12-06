@@ -5,6 +5,8 @@ import {
   unwrapJsonFence,
   validateJsonSchemaSubset,
   enforceOutputContract,
+  extractDerivedMarkdownOutput,
+  findDerivedMarkdownFile,
   formatOutputContractInstruction
 } from './output-contract.js';
 import { classifySliceFailure } from './activities.js';
@@ -103,6 +105,38 @@ describe('enforceOutputContract', () => {
     const raw = '说明文字：\n```json\n{"overallStatus":"ok"}\n```';
     expect(() => enforceOutputContract(raw, { schema })).toThrow("missing required property 'headline'");
   });
+
+  it('extracts derived markdown output for dual-output contracts and keeps markdown in JSON', () => {
+    const schema = JSON.stringify({
+      type: 'object',
+      required: ['headline', 'markdown'],
+      properties: { headline: { type: 'string' }, markdown: { type: 'string' } }
+    });
+    const contract = { schema, files: ['brief.json', 'brief.md'] };
+    expect(findDerivedMarkdownFile(contract)).toBe('brief.md');
+    const validated = enforceOutputContract('```json\n{"headline":"ok","markdown":"# Brief\\n\\nBody"}\n```', contract);
+    expect(JSON.parse(validated)).toEqual({ headline: 'ok', markdown: '# Brief\n\nBody' });
+    expect(extractDerivedMarkdownOutput(validated, contract)).toEqual({
+      fileName: 'brief.md',
+      content: '# Brief\n\nBody'
+    });
+  });
+
+  it('rejects dual-output contracts when markdown field is missing, non-string, or blank', () => {
+    const schema = JSON.stringify({ type: 'object', required: ['headline'], properties: { headline: { type: 'string' } } });
+    const contract = { schema, files: ['brief.json', 'brief.md'] };
+    expect(() => enforceOutputContract('{"headline":"ok"}', contract)).toThrow("missing or invalid top-level string 'markdown'");
+    expect(() => enforceOutputContract('{"headline":"ok","markdown":123}', contract)).toThrow("missing or invalid top-level string 'markdown'");
+    expect(() => enforceOutputContract('{"headline":"ok","markdown":"   "}', contract)).toThrow("missing or invalid top-level string 'markdown'");
+  });
+
+  it('ignores markdown derivation for single-file or non-markdown second-file contracts', () => {
+    const schema = JSON.stringify({ type: 'object', required: ['headline'], properties: { headline: { type: 'string' } } });
+    expect(findDerivedMarkdownFile({ schema, files: ['brief.json'] })).toBeUndefined();
+    expect(findDerivedMarkdownFile({ schema, files: ['brief.json', 'extra.csv'] })).toBeUndefined();
+    const validated = enforceOutputContract('{"headline":"ok"}', { schema, files: ['brief.json', 'extra.csv'] });
+    expect(extractDerivedMarkdownOutput(validated, { schema, files: ['brief.json', 'extra.csv'] })).toBeUndefined();
+  });
 });
 
 describe('formatOutputContractInstruction', () => {
@@ -112,7 +146,16 @@ describe('formatOutputContractInstruction', () => {
     const instruction = formatOutputContractInstruction({ schema, files: ['report.json'] });
     expect(instruction).toContain('## Output Contract (REQUIRED)');
     expect(instruction).toContain('report.json');
+    expect(instruction).not.toContain('property `markdown`');
     expect(instruction).toContain(schema);
+  });
+
+  it('documents derived markdown materialization when a second .md file is declared', () => {
+    const schema = JSON.stringify({ type: 'object', required: ['headline', 'markdown'] });
+    const instruction = formatOutputContractInstruction({ schema, files: ['brief.json', 'brief.md'] });
+    expect(instruction).toContain('brief.json');
+    expect(instruction).toContain('brief.md');
+    expect(instruction).toContain('`markdown`');
   });
 });
 

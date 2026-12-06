@@ -220,4 +220,71 @@ describe('package output materialization', () => {
     expect(result.outcome).toBe('committed');
     expect(JSON.parse(Buffer.from(extractOutputFile(written[0]!.packageBytes!, 'brief.json')!).toString('utf8'))).toEqual({ headline: 'ok' });
   });
+
+  it('materializes both schema JSON and derived markdown file on dual-output live runs', async () => {
+    const store = fakeStore();
+    const written: TaskRunOutputRecord[] = [];
+    const schema = JSON.stringify({
+      type: 'object',
+      required: ['headline', 'markdown'],
+      properties: { headline: { type: 'string' }, markdown: { type: 'string' } }
+    });
+    const markdown = '# Daily Briefing\n\n## Summary\n\nAll green.';
+    const activities = activitiesOf(store, {
+      files: ['brief.json', 'brief.md'],
+      schema,
+      writeFiles: () => undefined,
+      written,
+      modelOutput: `\`\`\`json\n${JSON.stringify({ headline: 'All green', markdown })}\n\`\`\``
+    });
+    const result = await activities.executeAgentSlice(input('task-dual-output-ok'));
+    expect(result.outcome).toBe('committed');
+    expect(store.failed).toHaveLength(0);
+    expect(JSON.parse(Buffer.from(extractOutputFile(written[0]!.packageBytes!, 'brief.json')!).toString('utf8'))).toEqual({
+      headline: 'All green',
+      markdown
+    });
+    expect(Buffer.from(extractOutputFile(written[0]!.packageBytes!, 'brief.md')!).toString('utf8')).toBe(markdown);
+    const runResult = JSON.parse(Buffer.from(extractOutputFile(written[0]!.packageBytes!, 'run-result.json')!).toString('utf8'));
+    expect(runResult.files.map((item: { name: string }) => item.name)).toEqual(['brief.json', 'brief.md']);
+  });
+
+  it('fails dual-output live runs with PACKAGE_OUTPUT_CONTRACT_VIOLATION when markdown field is missing', async () => {
+    const store = fakeStore();
+    const written: TaskRunOutputRecord[] = [];
+    const schema = JSON.stringify({
+      type: 'object',
+      required: ['headline'],
+      properties: { headline: { type: 'string' } }
+    });
+    const activities = activitiesOf(store, {
+      files: ['brief.json', 'brief.md'],
+      schema,
+      writeFiles: () => undefined,
+      written,
+      modelOutput: '{"headline":"missing markdown"}'
+    });
+    await expect(activities.executeAgentSlice(input('task-dual-output-missing-md'))).rejects.toMatchObject({
+      type: 'PACKAGE_OUTPUT_CONTRACT_VIOLATION'
+    });
+    expect(store.failed[0]).toMatchObject({ outcome: 'failed', failureCode: 'PACKAGE_OUTPUT_CONTRACT_VIOLATION' });
+    expect(store.committed).toHaveLength(0);
+    const runResult = JSON.parse(written[0]!.output!);
+    expect(runResult).toMatchObject({ status: 'failed', failureCode: 'PACKAGE_OUTPUT_CONTRACT_VIOLATION' });
+  });
+
+  it('keeps missing-file failure when extra declared file is not markdown', async () => {
+    const store = fakeStore();
+    const schema = JSON.stringify({ type: 'object', required: ['headline'], properties: { headline: { type: 'string' } } });
+    const activities = activitiesOf(store, {
+      files: ['brief.json', 'extra.csv'],
+      schema,
+      writeFiles: () => undefined,
+      modelOutput: '{"headline":"ok","markdown":"# ignored"}'
+    });
+    await expect(activities.executeAgentSlice(input('task-dual-non-md'))).rejects.toMatchObject({
+      type: 'PACKAGE_OUTPUT_MISSING_FILE'
+    });
+    expect(store.failed[0]).toMatchObject({ outcome: 'failed', failureCode: 'PACKAGE_OUTPUT_MISSING_FILE' });
+  });
 });

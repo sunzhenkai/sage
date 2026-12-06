@@ -31,7 +31,11 @@
       }
     },
     "takeaways": { "type": "array", "items": { "type": "string" } },
-    "missingData": { "type": "array", "items": { "type": "string" } }
+    "missingData": { "type": "array", "items": { "type": "string" } },
+    "markdown": {
+      "type": "string",
+      "description": "面向人类直接阅读的完整 Markdown 财经简报正文（含标题、分节、汇率/股指明细、跨市场要点、缺失说明与免责声明），与结构化字段数值逐字一致；平台将自动物化为 brief.md"
+    }
   },
-  "required": ["headline", "fx", "indices", "takeaways", "missingData"]
+  "required": ["headline", "fx", "indices", "takeaways", "missingData", "markdown"]
 }

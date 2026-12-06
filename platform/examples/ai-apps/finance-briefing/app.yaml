@@ -1,7 +1,7 @@
 schemaVersion: '2'
 id: finance-briefing
-version: 2.1.0
-description: 财经简报助手：自动获取最新外汇汇率与全球主要股指快照并产出结构化财经简报，无需任何用户输入
+version: 2.2.0
+description: 财经简报样板应用：自动获取最新外汇汇率与全球主要股指快照，产出结构化 JSON 与可读 Markdown 双产物简报，无需用户输入
 entry: prompts/system.md
 modelRoute:
   provider: minimax-cn
@@ -35,4 +35,4 @@ tasks:
     entry: prompts/system.md
     output:
       schema: output.schema.json
-      files: [brief.json]
+      files: [brief.json, brief.md]
