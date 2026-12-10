@@ -54,7 +54,12 @@ export function AppRunDetailPage() {
           {tab === 'overview' || pending ? <PageDescription
             leading={<StatusGlyph status={run.status} />}
             title={run.releaseVersion === undefined ? taskId : `v${run.releaseVersion}`}
-            description={run.updatedAt === undefined ? undefined : t('apps.runDetail.updatedAgo', { time: relativeTime(run.updatedAt) })} /> : null}
+            description={
+              <span className="flex flex-col gap-1">
+                {run.description ? <span className="text-ink">{run.description}</span> : null}
+                {run.updatedAt === undefined ? null : <span>{t('apps.runDetail.updatedAgo', { time: relativeTime(run.updatedAt) })}</span>}
+              </span>
+            } /> : null}
           {pending ? (
             <Section card padded><Quiet>{t('apps.runDetail.pendingHint')}</Quiet></Section>
           ) : tab === 'overview' ? (
@@ -69,6 +74,7 @@ export function AppRunDetailPage() {
                 </div>
               ) : null}
               <Section card title={t('apps.runDetail.properties')}>
+                {run.description ? <ListRow><RowId>{t('apps.runDetail.taskDescription')}</RowId><RowTitle><span className="whitespace-pre-wrap">{run.description}</span></RowTitle></ListRow> : null}
                 <ListRow><RowId>{t('apps.runDetail.status')}</RowId><RowTitle><StatusBadge status={run.status} /></RowTitle></ListRow>
                 <ListRow><RowId>{t('apps.runDetail.version')}</RowId><RowTitle><Mono>{run.releaseVersion === undefined ? '—' : `v${run.releaseVersion}`}</Mono></RowTitle></ListRow>
                 <ListRow><RowId>{t('apps.runDetail.source')}</RowId><RowTitle>{run.source === 'schedule' ? t('apps.detail.sourceSchedule') : t('apps.detail.sourceManual')}</RowTitle></ListRow>

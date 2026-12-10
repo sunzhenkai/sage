@@ -157,6 +157,7 @@ export const api = {
   tasks: {
     list: (query: { status?: TaskStatus | undefined; taskType?: string | undefined; environment?: string | undefined; limit?: number | undefined } = {}) => request<{ tasks: TaskView[] }>('GET', '/v1/tasks', { query }),
     get: (id: string) => request<TaskView>('GET', `/v1/tasks/${enc(id)}`),
+    update: (id: string, body: { description: string | null }) => request<TaskView>('PATCH', `/v1/tasks/${enc(id)}`, { body }),
     events: (id: string) => request<{ events: TaskEvent[] }>('GET', `/v1/tasks/${enc(id)}/events`),
     artifacts: (id: string) => request<TaskArtifactList>('GET', `/v1/tasks/${enc(id)}/artifacts`),
     artifact: (id: string, artifactId: string) => request<TaskArtifact & { content?: string; encoding?: string }>('GET', `/v1/tasks/${enc(id)}/artifacts/${enc(artifactId)}`),
@@ -194,7 +195,7 @@ export const api = {
       request<RuntimeBindingRecord>('PUT', `/v1/apps/${enc(id)}/runtime-env`, { body }),
   },
   releases: {
-    run: (releaseId: string, body: { task?: string; params?: Record<string, string | number>; runtimeEnv?: TaskRuntimeEnvInput } = {}) =>
+    run: (releaseId: string, body: { task?: string; params?: Record<string, string | number>; description?: string; runtimeEnv?: TaskRuntimeEnvInput } = {}) =>
       request<PackageRunResult>('POST', `/v1/releases/${enc(releaseId)}/runs`, { body })
   },
 

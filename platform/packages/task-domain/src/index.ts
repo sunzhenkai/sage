@@ -176,8 +176,11 @@ export const AgentSliceResultSchema = Type.Object({
 }, { additionalProperties: false, $id: 'AgentSliceResult.v1' });
 export type AgentSliceResult = Static<typeof AgentSliceResultSchema>;
 
+export const TASK_DESCRIPTION_MAX_LENGTH = 2_048;
+
 export const CreateTaskRequestSchema = Type.Object({
   taskId: Id, taskType: Type.Optional(TaskTypeIdSchema), inputRef: TaskInputRefSchema,
+  description: Type.Optional(Type.String({ maxLength: TASK_DESCRIPTION_MAX_LENGTH })),
   maxSlices: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
   sliceDelayMs: Type.Optional(Type.Integer({ minimum: 1, maximum: 60_000 })), slice: Type.Optional(TaskSliceLimitsSchema)
 }, { additionalProperties: false, $id: 'CreateTaskRequest.v1' });
@@ -556,6 +559,7 @@ export type ProjectionStaleReason = 'age_threshold_exceeded' | 'history_ahead' |
 export interface TaskProjectionView {
   readonly taskId: string; readonly taskType: TaskTypeId; readonly workflowId: string; readonly targetId: string;
   readonly attempt: number; readonly status: TaskStatus; readonly revision: number;
+  readonly description?: string;
   readonly lifecyclePath?: TaskLifecyclePath; readonly requestedLifecycle?: TaskStatus; readonly effectiveLifecycle?: TaskStatus;
   readonly ownerRef?: `owner://${string}`;
   readonly projectionUpdatedAt?: string; readonly freshness: ProjectionFreshness; readonly staleReason?: ProjectionStaleReason;
@@ -575,6 +579,7 @@ export interface ReconciliationCandidate { readonly routing: TaskRoutingRecord; 
 export interface TaskProjectionQueryStore {
   listTaskViews(tenantId: string, filter: TaskListFilter, now: Date, freshnessThresholdMs: number): Promise<readonly TaskProjectionView[]>;
   getTaskView(tenantId: string, taskId: string, now: Date, freshnessThresholdMs: number): Promise<TaskProjectionView | undefined>;
+  updateTaskDescription?(tenantId: string, taskId: string, description: string | null): Promise<boolean>;
   listTaskEvents(tenantId: string, taskId: string): Promise<readonly TaskProjectionEvent[]>;
   /** Deliverable file rows only (`role=file`); internal packages are excluded. */
   listTaskArtifacts(tenantId: string, taskId: string): Promise<readonly TaskArtifactReference[]>;

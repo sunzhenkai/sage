@@ -36,6 +36,19 @@ export const taskTools: readonly ToolDef[] = [
     build: (a) => ({ method: 'GET', path: `/v1/tasks/${a.taskId}` }),
   },
   {
+    name: 'task_update',
+    description: 'Update a task description (pass null or empty string to clear).',
+    schema: {
+      taskId: z.string().min(1),
+      description: z.string().max(2048).nullable().describe('Task description text, or null to clear'),
+    },
+    build: (a) => ({
+      method: 'PATCH',
+      path: `/v1/tasks/${encodeURIComponent(a.taskId)}`,
+      body: { description: a.description },
+    }),
+  },
+  {
     name: 'task_get_events',
     description: 'Get a task\'s events.',
     schema: { taskId: z.string().min(1) },

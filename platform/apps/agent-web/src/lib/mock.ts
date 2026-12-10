@@ -80,12 +80,19 @@ mockSessions.forEach((s, si) => {
 });
 
 const taskTypes = ['finance-brief', 'release-notes', 'incident-summary', 'data-sync'];
+const taskDescriptions: Record<string, string> = {
+  'finance-brief': 'Daily market FX and index close briefing',
+  'release-notes': 'Draft release notes summary for upcoming build',
+  'incident-summary': 'Summarize incident timeline and follow-ups',
+  'data-sync': 'Incremental workspace dataset synchronization',
+};
 const statusWeights: [TaskStatus, number][] = [['succeeded', 0.55], ['running', 0.14], ['failed', 0.12], ['paused', 0.07], ['cancelled', 0.07], ['effect_unknown', 0.05]];
 const weighted = (): TaskStatus => { let r = rnd(); for (const [s, w] of statusWeights) { if ((r -= w) <= 0) return s; } return 'succeeded'; };
 export const mockTasks: TaskView[] = Array.from({ length: 46 }, (_, i) => {
   const t = NOW - rnd() * 13 * DAY;
   const taskType = pick(taskTypes);
-  return { schemaVersion: '1', taskId: `task-${taskType}-${(4120 - i).toString()}`, taskType, workflowId: `wf-${hex(10)}`, targetId: pick(['worker-a', 'worker-b', 'worker-gpu']), attempt: rnd() > 0.8 ? 2 : 1, status: weighted(), revision: Math.floor(rnd() * 9), projectionSource: 'writer', projectionFreshness: 'fresh', lifecyclePath: 'DURABLE_COORDINATOR_V2', projectionUpdatedAt: iso(t), historyObservedAt: iso(t + 2000), sessionId: pick(mockSessions).sessionId };
+  const desc = taskDescriptions[taskType];
+  return { schemaVersion: '1', taskId: `task-${taskType}-${(4120 - i).toString()}`, taskType, ...(desc ? { description: desc } : {}), workflowId: `wf-${hex(10)}`, targetId: pick(['worker-a', 'worker-b', 'worker-gpu']), attempt: rnd() > 0.8 ? 2 : 1, status: weighted(), revision: Math.floor(rnd() * 9), projectionSource: 'writer', projectionFreshness: 'fresh', lifecyclePath: 'DURABLE_COORDINATOR_V2', projectionUpdatedAt: iso(t), historyObservedAt: iso(t + 2000), sessionId: pick(mockSessions).sessionId };
 }).sort((a, b) => String(b.projectionUpdatedAt).localeCompare(String(a.projectionUpdatedAt)));
 
 {
@@ -529,8 +536,18 @@ function publishMockRelease(appId: string, body: unknown): AppReleaseResult {
 export function mockSend(method: string, path: string, body?: unknown, query: MockQuery = {}): unknown {
   const p = path.split('?')[0]!;
   if (method === 'GET') return mockRead(path, query);
+  let r = p.match(/^\/v1\/tasks\/([^/]+)$/);
+  if (method === 'PATCH' && r) {
+    const task = mockTasks.find((item) => item.taskId === decodeURIComponent(r![1]!));
+    if (task === undefined) throw new MockHttpError(404, 'TASK_NOT_FOUND', 'Task not found');
+    const input = body as { description?: string | null } | undefined;
+    const trimmed = typeof input?.description === 'string' ? input.description.trim() : '';
+    if (trimmed.length > 0) task.description = trimmed;
+    else delete task.description;
+    return task;
+  }
   if (method === 'POST' && p === '/v1/apps') return createMockApp(body);
-  let r = p.match(/^\/v1\/apps\/([^/]+)\/draft$/);
+  r = p.match(/^\/v1\/apps\/([^/]+)\/draft$/);
   if (method === 'PUT' && r) return putMockDraft(decodeURIComponent(r[1]!), body);
   r = p.match(/^\/v1\/apps\/([^/]+)\/releases$/);
   if (method === 'POST' && r) return publishMockRelease(decodeURIComponent(r[1]!), body);

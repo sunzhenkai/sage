@@ -43,6 +43,7 @@ function RunReleaseForm({ appId, release, manifest, onClose }: {
   const inputs = manifest?.inputs ?? [];
   const dataSources = manifest?.dataSources ?? [];
   const [task, setTask] = useState(tasks[0]?.name ?? '');
+  const [description, setDescription] = useState('');
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(inputs.map((input) => [
     input.name,
     input.default === undefined ? '' : String(input.default)
@@ -56,6 +57,7 @@ function RunReleaseForm({ appId, release, manifest, onClose }: {
     mutationFn: (params: Record<string, string | number>) => api.releases.run(release.releaseId, {
       ...(task === '' ? {} : { task }),
       ...(Object.keys(params).length === 0 ? {} : { params }),
+      ...(description.trim() ? { description: description.trim() } : {}),
       ...(Object.keys(runtimeEnv).length === 0 ? {} : { runtimeEnv })
     }),
     onSuccess: async (result) => {
@@ -114,6 +116,9 @@ function RunReleaseForm({ appId, release, manifest, onClose }: {
           </Select>
         </Field>
       ) : null}
+      <Field label={t('apps.run.taskDescription')}>
+        <Input maxLength={2048} value={description} placeholder={t('apps.run.taskDescriptionPlaceholder')} onChange={(event) => setDescription(event.target.value)} />
+      </Field>
       {inputs.map((input) => (
         <Field key={input.name} label={`${input.name}${input.required ? ' *' : ''}`} hint={input.type === 'number' ? t('apps.run.numberHint') : undefined}>
           {input.enum === undefined ? (

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Pool, type PoolClient, type PoolConfig, type QueryResultRow } from 'pg';
 import {
-  connectionModels, isAgentSliceResult, normalizeConnectionModels, isRouteDecision, isTaskProjection, isTaskRoutingRecord,
+  connectionModels, isAgentSliceResult, normalizeConnectionModels, isRouteDecision, isTaskProjection, isTaskRoutingRecord, TASK_DESCRIPTION_MAX_LENGTH,
   type AgentSliceResult, type ExecuteAgentSliceInput, type ProviderConnectionAdapterKind, type ProviderConnectionRecord, type ProviderConnectionSource,
   type ProviderConnectionWrite, type ProviderCredentialSealed, type RouteDecision,
   type RunAgentSettingsRecord,
@@ -57,6 +57,7 @@ interface RoutingRow extends QueryResultRow {
   start_idempotency_key: string | null; adapter_ref: string | null; runtime_ref: string | null; logical_cursor: string | null;
   prepared_at: Date | string | null; starting_at: Date | string | null; owner_acquired_at: Date | string | null;
   owner_released_at: Date | string | null; last_owner_conflict_at: Date | string | null; last_start_error_code: string | null;
+  description?: string | null;
 }
 interface PackageInputRow extends QueryResultRow {
   tenant_id: string; task_id: string; release_id: string; release_digest: string;
@@ -161,7 +162,8 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       new URL('../../task-domain/migrations/015_runtime_vault_and_profiles.sql', import.meta.url),
       new URL('../../task-domain/migrations/016_runtime_skills.sql', import.meta.url),
       new URL('../../task-domain/migrations/017_runtime_mcp_servers.sql', import.meta.url),
-      new URL('../../task-domain/migrations/018_runtime_notifications.sql', import.meta.url)
+      new URL('../../task-domain/migrations/018_runtime_notifications.sql', import.meta.url),
+      new URL('../../task-domain/migrations/019_task_description.sql', import.meta.url)
     ];
     const migrations = (await Promise.all(migrationUrls.map((url) => readFile(url, 'utf8'))))
       .map((sql) => sql.replace(/^\s*BEGIN;\s*/, '').replace(/\s*COMMIT;\s*$/, '').trim());
@@ -513,6 +515,22 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
     return rows[0] === undefined ? undefined : this.#viewFromRow(rows[0],now,freshnessThresholdMs);
   }
 
+  async updateTaskDescription(tenantId: string, taskId: string, description: string | null): Promise<boolean> {
+    if (typeof tenantId !== 'string' || typeof taskId !== 'string') throw new TaskStoreError('updateTaskDescription.invalid');
+    let value: string | null = null;
+    if (description !== null) {
+      if (typeof description !== 'string' || description.length > TASK_DESCRIPTION_MAX_LENGTH) {
+        throw new TaskStoreError('updateTaskDescription.invalid');
+      }
+      const trimmed = description.trim();
+      value = trimmed.length === 0 ? null : trimmed;
+    }
+    const result = await this.#query('updateTaskDescription',
+      'UPDATE task_routing SET description=$3 WHERE tenant_id=$1 AND task_id=$2 RETURNING task_id',
+      [tenantId, taskId, value]);
+    return result.rowCount === 1;
+  }
+
   async listTaskEvents(tenantId: string, taskId: string): Promise<readonly TaskProjectionEvent[]> {
     const rows = (await this.#query<QueryResultRow & { event_id:string;source_event_id:string;workflow_id:string;target_id:string;attempt:number;sequence:string|number;kind:'task'|'agent';event_type:string;occurred_at:Date|string;payload:Record<string,unknown> }>(
       'listTaskEvents','SELECT * FROM task_event_projection WHERE tenant_id=$1 AND task_id=$2 ORDER BY sequence,event_id',[tenantId,taskId])).rows;
@@ -591,8 +609,10 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
 
   #viewFromRow(row: TaskViewRow, now: Date, thresholdMs: number): TaskProjectionView {
     const routing = this.#routingRecord(row);
+    const description = typeof row.description === 'string' && row.description.trim().length > 0 ? row.description : undefined;
     if (row.projection_task_id === null || row.projection_updated_at === undefined) return {
       taskId:routing.taskId,taskType:routing.taskType,workflowId:routing.workflowId,targetId:routing.snapshot.targetId,attempt:routing.startEnvelope.input.attempt ?? 1,status:'running',revision:0,
+      ...(description===undefined?{}:{description}),
       freshness:'unavailable',staleReason:routing.status==='target_unavailable'?'target_unavailable':'projection_unavailable',targetSnapshot:routing.snapshot,
       ...(routing.startEnvelope.input.sessionId?{sessionId:routing.startEnvelope.input.sessionId}:{}),...(routing.startEnvelope.input.runId?{runId:routing.startEnvelope.input.runId}:{}),
       ...(routing.startEnvelope.input.messageId?{messageId:routing.startEnvelope.input.messageId}:{})
@@ -603,7 +623,9 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
     const terminal = status==='succeeded'||status==='failed'||status==='cancelled';
     const freshness = !terminal && age > thresholdMs ? 'stale' as const : 'fresh' as const;
     return {taskId:routing.taskId,taskType:routing.taskType,workflowId:routing.workflowId,targetId:routing.snapshot.targetId,attempt:row.attempt ?? 1,
-      status,revision:row.revision ?? 0,projectionUpdatedAt:iso(row.projection_updated_at),freshness,
+      status,revision:row.revision ?? 0,
+      ...(description===undefined?{}:{description}),
+      projectionUpdatedAt:iso(row.projection_updated_at),freshness,
       ...(freshness==='stale'?{staleReason:'age_threshold_exceeded' as const}:{}),targetSnapshot:routing.snapshot,
       ...(routing.startEnvelope.input.sessionId?{sessionId:routing.startEnvelope.input.sessionId}:{}),
       ...(routing.startEnvelope.input.runId?{runId:routing.startEnvelope.input.runId}:{}),

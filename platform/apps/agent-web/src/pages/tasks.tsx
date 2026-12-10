@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, CircleDot, Clock, Hash, ListChecks, Pause, Play, Plus, RefreshCw, RotateCw, Server, Tags } from 'lucide-react';
+import { Ban, CircleDot, Clock, FileText, Hash, ListChecks, Pause, Pencil, Play, Plus, RefreshCw, RotateCw, Server, Tags } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Crumb, PageHeader, ViewTab } from '@/components/layout/app-shell';
@@ -38,6 +38,7 @@ export function TasksPage() {
   const [view, setView] = useState<'all' | 'active' | 'done'>('all');
   const [adhocOpen, setAdhocOpen] = useState(false);
   const [adhocTitle, setAdhocTitle] = useState('');
+  const [adhocDescription, setAdhocDescription] = useState('');
   const [adhocPrompt, setAdhocPrompt] = useState('');
   const [adhocEnv, setAdhocEnv] = useState<TaskRuntimeEnvInput>({});
   const [adhocError, setAdhocError] = useState<string | null>(null);
@@ -45,6 +46,7 @@ export function TasksPage() {
     mutationFn: () => api.tasks.createAdhoc({
       title: adhocTitle.trim(),
       prompt: adhocPrompt.trim(),
+      ...(adhocDescription.trim() ? { description: adhocDescription.trim() } : {}),
       ...(Object.keys(adhocEnv).length > 0 ? { runtimeEnv: adhocEnv } : {}),
     }),
     onSuccess: async (res) => {
@@ -75,7 +77,7 @@ export function TasksPage() {
           <ViewTab active={view === 'done'} onClick={() => setView('done')}>{t('tasks.tabs.done')}</ViewTab>
         </>}
         actions={<>
-          <Button size="sm" onClick={() => { setAdhocTitle(''); setAdhocPrompt(''); setAdhocEnv({}); setAdhocError(null); setAdhocOpen(true); }}><Plus />{t('runtimeEnv.adhocButton')}</Button>
+          <Button size="sm" onClick={() => { setAdhocTitle(''); setAdhocDescription(''); setAdhocPrompt(''); setAdhocEnv({}); setAdhocError(null); setAdhocOpen(true); }}><Plus />{t('runtimeEnv.adhocButton')}</Button>
           <Button variant="ghost" size="icon-sm" title={t('common.refresh')} onClick={() => void tasks.refetch()}><RefreshCw className={cn(tasks.isFetching && 'animate-spin')} /></Button>
         </>}
       />
@@ -84,6 +86,9 @@ export function TasksPage() {
           <div className="flex flex-col gap-3">
             <Field label={t('runtimeEnv.adhocTitleLabel')}>
               <Input value={adhocTitle} placeholder={t('runtimeEnv.adhocTitlePlaceholder')} onChange={(e) => setAdhocTitle(e.target.value)} />
+            </Field>
+            <Field label={t('runtimeEnv.adhocDescriptionLabel')}>
+              <Textarea rows={2} maxLength={2048} value={adhocDescription} placeholder={t('runtimeEnv.adhocDescriptionPlaceholder')} onChange={(e) => setAdhocDescription(e.target.value)} />
             </Field>
             <Field label={t('runtimeEnv.adhocPromptLabel')}>
               <Textarea rows={4} value={adhocPrompt} placeholder={t('runtimeEnv.adhocPromptPlaceholder')} onChange={(e) => setAdhocPrompt(e.target.value)} />
@@ -118,7 +123,12 @@ export function TasksPage() {
               <Section title={t('tasks.inFlight.title')} description={t('tasks.inFlight.description')} count={active.length}>
                 <TaskRows rows={active.slice(0, 4).map((x) => ({
                   key: x.taskId, status: x.status, step: x.attempt, label: x.taskId, amount: x.taskType, onOpen: () => { void navigate(`/tasks/${x.taskId}`); },
-                  details: [{ label: t('tasks.inFlight.workflow'), meta: x.workflowId ?? '—' }, { label: t('tasks.inFlight.target'), meta: x.targetId ?? '—' }, { label: t('tasks.inFlight.updated'), meta: relativeTime(x.projectionUpdatedAt) }]
+                  details: [
+                    ...(x.description ? [{ label: t('tasks.columns.description'), meta: x.description }] : []),
+                    { label: t('tasks.inFlight.workflow'), meta: x.workflowId ?? '—' },
+                    { label: t('tasks.inFlight.target'), meta: x.targetId ?? '—' },
+                    { label: t('tasks.inFlight.updated'), meta: relativeTime(x.projectionUpdatedAt) }
+                  ]
                 }))} />
               </Section>
             ) : null}
@@ -126,12 +136,13 @@ export function TasksPage() {
             {filtered.length === 0 ? <Quiet>{t('tasks.empty.hint')}</Quiet> : (
             <RecordsTable rows={filtered} getKey={(x) => x.taskId} onRowClick={(x) => { void navigate(`/tasks/${x.taskId}`); }}
               columns={[
-                { key: 'task', label: t('tasks.columns.task'), icon: <ListChecks />, width: '34%', sort: (x, y) => x.taskId.localeCompare(y.taskId), render: (x) => <span className="flex min-w-0 items-center gap-2"><StatusGlyph status={x.status} size={16} /><span className="truncate">{x.taskId}</span></span> },
-                { key: 'status', label: t('tasks.columns.status'), icon: <CircleDot />, width: 140, sort: (x, y) => statuses.indexOf(x.status) - statuses.indexOf(y.status), render: (x) => <StatusPill tone={toneFor(x.status)}>{t(statusKeys[x.status])}</StatusPill> },
-                { key: 'type', label: t('tasks.columns.type'), icon: <Tags />, width: 160, sort: (x, y) => String(x.taskType).localeCompare(String(y.taskType)), render: (x) => x.taskType ? <Tag>{x.taskType}</Tag> : <span className="text-ink-3">—</span> },
-                { key: 'target', label: t('tasks.columns.target'), icon: <Server />, width: 130, render: (x) => <span className="font-mono text-[12px] text-ink-2">{x.targetId ?? '—'}</span> },
-                { key: 'attempt', label: t('tasks.columns.attempt'), icon: <Hash />, width: 90, align: 'right', sort: (x, y) => (x.attempt ?? 0) - (y.attempt ?? 0), render: (x) => <span className="tabular-nums text-ink-2">{x.attempt ?? '—'}</span> },
-                { key: 'updated', label: t('tasks.columns.lastUpdate'), icon: <Clock />, width: 130, sort: (x, y) => String(x.projectionUpdatedAt).localeCompare(String(y.projectionUpdatedAt)), render: (x) => <span className="text-ink-2">{relativeTime(x.projectionUpdatedAt)}</span> }
+                { key: 'task', label: t('tasks.columns.task'), icon: <ListChecks />, width: '24%', sort: (x, y) => x.taskId.localeCompare(y.taskId), render: (x) => <span className="flex min-w-0 items-center gap-2"><StatusGlyph status={x.status} size={16} /><span className="truncate">{x.taskId}</span></span> },
+                { key: 'description', label: t('tasks.columns.description'), icon: <FileText />, width: '28%', sort: (x, y) => (x.description ?? '').localeCompare(y.description ?? ''), render: (x) => x.description ? <span className="block truncate text-ink-2" title={x.description}>{x.description}</span> : <span className="text-ink-3">—</span> },
+                { key: 'status', label: t('tasks.columns.status'), icon: <CircleDot />, width: 120, sort: (x, y) => statuses.indexOf(x.status) - statuses.indexOf(y.status), render: (x) => <StatusPill tone={toneFor(x.status)}>{t(statusKeys[x.status])}</StatusPill> },
+                { key: 'type', label: t('tasks.columns.type'), icon: <Tags />, width: 150, sort: (x, y) => String(x.taskType).localeCompare(String(y.taskType)), render: (x) => x.taskType ? <Tag>{x.taskType}</Tag> : <span className="text-ink-3">—</span> },
+                { key: 'target', label: t('tasks.columns.target'), icon: <Server />, width: 120, render: (x) => <span className="font-mono text-[12px] text-ink-2">{x.targetId ?? '—'}</span> },
+                { key: 'attempt', label: t('tasks.columns.attempt'), icon: <Hash />, width: 80, align: 'right', sort: (x, y) => (x.attempt ?? 0) - (y.attempt ?? 0), render: (x) => <span className="tabular-nums text-ink-2">{x.attempt ?? '—'}</span> },
+                { key: 'updated', label: t('tasks.columns.lastUpdate'), icon: <Clock />, width: 110, sort: (x, y) => String(x.projectionUpdatedAt).localeCompare(String(y.projectionUpdatedAt)), render: (x) => <span className="text-ink-2">{relativeTime(x.projectionUpdatedAt)}</span> }
               ]}
               footer={<span className="ml-auto">{t('tasks.footer', { inflight: active.length, failed: filtered.filter((x) => x.status === 'failed').length })}</span>} />
             )}
@@ -151,26 +162,76 @@ export function TaskDetailPage() {
   const t = useT();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>('activity');
+  const [editOpen, setEditOpen] = useState(false);
+  const [editDescription, setEditDescription] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
   const taskQuery = useQuery({ queryKey: ['task', taskId], queryFn: () => api.tasks.get(taskId), refetchInterval: 5_000 });
   const control = useMutation({
     mutationFn: (action: 'pause' | 'resume' | 'cancel' | 'retry') => action === 'cancel' ? api.tasks.cancel(taskId) : action === 'retry' ? api.tasks.retry(taskId) : api.tasks.signal(taskId, action),
     onSettled: () => { void queryClient.invalidateQueries({ queryKey: ['task', taskId] }); }
   });
+  const updateDescription = useMutation({
+    mutationFn: () => api.tasks.update(taskId, { description: editDescription.trim() || null }),
+    onSuccess: async () => {
+      setEditError(null);
+      setEditOpen(false);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['task', taskId] }),
+        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+      ]);
+    },
+    onError: (err) => setEditError(errorDisplay(err).text),
+  });
   const detail = taskQuery.data;
+  const openEditDescription = () => {
+    setEditDescription(detail?.description ?? '');
+    setEditError(null);
+    setEditOpen(true);
+  };
   return (
     <>
       <PageHeader breadcrumb={<Crumb to="/tasks">{t('nav.tasks')}</Crumb>} title={<Mono>{taskId}</Mono>}
         tabs={<>{(['properties', 'activity', 'run-logs', 'artifacts', 'raw'] as Tab[]).map((name) => <ViewTab key={name} active={tab === name} onClick={() => setTab(name)}>{t(tabKeys[name])}</ViewTab>)}</>}
         actions={<>
+          <Button variant="ghost" size="sm" disabled={!detail} onClick={openEditDescription}><Pencil />{detail?.description ? t('tasks.detail.editDescription') : t('tasks.detail.addDescription')}</Button>
           <Button variant="ghost" size="sm" disabled={detail?.status !== 'running' || control.isPending} onClick={() => control.mutate('pause')}><Pause />{t('common.pause')}</Button>
           <Button variant="ghost" size="sm" disabled={detail?.status !== 'paused' || control.isPending} onClick={() => control.mutate('resume')}><Play />{t('common.resume')}</Button>
           <Button variant="ghost" size="sm" disabled={!detail || control.isPending} onClick={() => control.mutate('retry')}><RotateCw />{t('common.retry')}</Button>
           <Button variant="ghost" size="sm" className="hover:text-red" disabled={!detail || control.isPending || ['succeeded', 'failed', 'cancelled'].includes(detail.status)} onClick={() => { if (confirm(t('tasks.detail.cancelConfirm'))) control.mutate('cancel'); }}><Ban />{t('common.cancel')}</Button>
         </>} />
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent title={detail?.description ? t('tasks.detail.editDescription') : t('tasks.detail.addDescription')}>
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              updateDescription.mutate();
+            }}
+          >
+            <Field label={t('tasks.detail.description')}>
+              <Textarea rows={4} maxLength={2048} value={editDescription} placeholder={t('tasks.detail.descriptionPlaceholder')} onChange={(e) => setEditDescription(e.target.value)} />
+            </Field>
+            {editError ? <p className="text-xs text-red">{editError}</p> : null}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="secondary" onClick={() => setEditOpen(false)}>{t('common.cancel')}</Button>
+              <Button type="submit" disabled={updateDescription.isPending}>{t('common.save')}</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
       {control.error ? <ErrorState error={control.error} /> : null}
       {taskQuery.isLoading ? <Loading /> : taskQuery.error ? <ErrorState error={taskQuery.error} /> : detail ? (
         <PageContent>
-          <PageDescription leading={<StatusGlyph status={detail.status} size={26} step={detail.attempt} />} title={detail.taskId} description={<>{detail.taskType ?? t('tasks.detail.taskFallback')} · {t(statusKeys[detail.status])}{detail.freshnessReason ? ` · ${detail.freshnessReason}` : ''}</>} />
+          <PageDescription
+            leading={<StatusGlyph status={detail.status} size={26} step={detail.attempt} />}
+            title={detail.taskId}
+            description={
+              <span className="flex flex-col gap-1">
+                {detail.description ? <span className="text-ink">{detail.description}</span> : null}
+                <span>{detail.taskType ?? t('tasks.detail.taskFallback')} · {t(statusKeys[detail.status])}{detail.freshnessReason ? ` · ${detail.freshnessReason}` : ''}</span>
+              </span>
+            }
+          />
           {detail.status === 'effect_unknown' || detail.status === 'paused' ? (
             <ApprovalCard
               eyebrow={<><span className="size-1.5 rounded-full bg-orange" />{detail.status === 'paused' ? t('tasks.approval.pausedEyebrow') : t('tasks.approval.effectUnknownEyebrow')}</>}
@@ -184,6 +245,7 @@ export function TaskDetailPage() {
           {tab === 'properties' ? (
             <>
               <Section card title={t('tasks.detail.properties')}>
+                <ListRow><RowId>{t('tasks.detail.description')}</RowId><RowTitle>{detail.description ? <span className="whitespace-pre-wrap">{detail.description}</span> : <span className="text-ink-3">{t('tasks.detail.noDescription')}</span>}</RowTitle></ListRow>
                 <ListRow><RowId>{t('tasks.detail.status')}</RowId><RowTitle><StatusBadge status={detail.status} /></RowTitle></ListRow>
                 <ListRow><RowId>{t('tasks.detail.type')}</RowId><RowTitle>{detail.taskType ? <Pill color="var(--accent)">{detail.taskType}</Pill> : '—'}</RowTitle></ListRow>
                 <ListRow><RowId>{t('tasks.detail.attempt')}</RowId><RowTitle>{detail.attempt}</RowTitle></ListRow>

@@ -306,6 +306,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
       deploymentMode: 'local',
       snapshotConnector: buildSnapshotEgressConnector(process.env[SNAPSHOT_EGRESS_ALLOWLIST_ENV]),
       runtimeEnvStores,
+      taskDescriptions: tasks,
     });
     // service token 只用于 MCP 外部入口与 dispatcher 内部解析端点。
     // schedules 管理链路是 web→server：当前复用固定开发 principal，后续由用户登录/鉴权接管。

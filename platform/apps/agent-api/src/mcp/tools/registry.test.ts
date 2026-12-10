@@ -94,4 +94,13 @@ describe('MCP tool registry 覆盖断言', () => {
       body: { kind: 'native', providerConnectionId: 'conn-1' },
     });
   });
+
+  it('包含 task_update 工具并映射 PATCH /v1/tasks/:taskId', () => {
+    const updateTask = allTools.find((t) => t.name === 'task_update');
+    expect(updateTask?.build({ taskId: 'pkg-1', description: '每日巡检' })).toEqual({
+      method: 'PATCH',
+      path: '/v1/tasks/pkg-1',
+      body: { description: '每日巡检' },
+    });
+  });
 });

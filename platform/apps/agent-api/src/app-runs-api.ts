@@ -29,6 +29,7 @@ interface AppRunSummary {
   readonly taskId: string;
   readonly releaseId: string;
   readonly releaseVersion?: string;
+  readonly description?: string;
   readonly source: 'manual' | 'schedule';
   readonly status: AppRunStatus;
   readonly freshness?: ProjectionFreshness;
@@ -68,6 +69,7 @@ function runSummary(
     source: entry.taskId.startsWith('pkg-sched-') ? 'schedule' : 'manual',
     status: view?.status ?? 'pending',
     ...(view === undefined ? {} : {
+      ...(view.description === undefined ? {} : { description: view.description }),
       freshness: view.freshness,
       ...(view.failureCode === undefined ? {} : { failureCode: view.failureCode }),
       ...(view.failureDetail === undefined ? {} : { failureDetail: view.failureDetail }),

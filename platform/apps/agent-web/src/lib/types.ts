@@ -142,7 +142,7 @@ export interface TaskView {
   taskId: string; taskType?: string; workflowId?: string; targetId?: string; attempt?: number; status: TaskStatus; revision?: number;
   sessionId?: string; runId?: string; messageId?: string; projectionFreshness?: string; freshnessReason?: string;
   projectionUpdatedAt?: string; historyObservedAt?: string; lifecyclePath?: string;
-  title?: string; runtimeEnv?: ResolvedRuntimeEnvSnapshot;
+  title?: string; description?: string; runtimeEnv?: ResolvedRuntimeEnvSnapshot;
   [key: string]: unknown;
 }
 export interface TaskEvent { [key: string]: unknown }
@@ -211,7 +211,7 @@ export interface AppReleaseResult {
 }
 export type AppRunStatus = TaskStatus | 'pending';
 export interface AppRun {
-  taskId: string; releaseId: string; releaseVersion?: string; source: 'manual' | 'schedule'; status: AppRunStatus;
+  taskId: string; releaseId: string; releaseVersion?: string; description?: string; source: 'manual' | 'schedule'; status: AppRunStatus;
   freshness?: string; failureCode?: string; failureDetail?: string; createdAt: string; updatedAt?: string;
 }
 export interface AppRunList { schemaVersion: 'AppRunList.v1'; appId: string; runs: AppRun[] }
@@ -426,6 +426,7 @@ export interface RuntimeBindingRecord {
 export interface AdhocTaskCreate {
   title: string;
   prompt: string;
+  description?: string;
   taskId?: string;
   runtimeEnv?: TaskRuntimeEnvInput;
 }

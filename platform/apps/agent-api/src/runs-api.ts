@@ -15,8 +15,8 @@ import {
 import type { AgentTaskSpecStorePort } from '@sage/platform-ports';
 import type { ReleasePayload } from '@sage/agent-release-registry';
 import type { AuthenticatedPrincipal } from '@sage/app-contracts';
-import { resolvePackageRunConnection } from '@sage/task-domain';
-import type { ProviderConnectionStore, ResolvedRuntimeEnvSnapshot, RunAgentSettingsStore, TaskPackageInputStore, TaskPackageInputRecord } from '@sage/task-domain';
+import { resolvePackageRunConnection, TASK_DESCRIPTION_MAX_LENGTH } from '@sage/task-domain';
+import type { ProviderConnectionStore, ResolvedRuntimeEnvSnapshot, RunAgentSettingsStore, TaskPackageInputStore, TaskPackageInputRecord, TaskProjectionQueryStore } from '@sage/task-domain';
 import type { ControlledEgressConnectorPort } from '@sage/tool-runtime';
 import { fetchPackageSnapshots, PackageSnapshotError } from './package-snapshots.js';
 import type { TaskControllerPort } from './task-api.js';
@@ -60,6 +60,7 @@ export interface RegisterPackageRunsRoutesOptions {
   /** 包运行输入快照的受控出口连接器：声明了 dataSources 的运行必需，缺省即 fail-closed。 */
   readonly snapshotConnector?: ControlledEgressConnectorPort;
   readonly runtimeEnvStores?: RuntimeEnvResolverStores;
+  readonly taskDescriptions?: Pick<TaskProjectionQueryStore, 'updateTaskDescription'>;
   readonly now?: () => Date;
 }
 
@@ -67,6 +68,7 @@ export const CreatePackageRunRequestSchema = Type.Object({
   task: Type.Optional(Type.String({ minLength: 1, maxLength: 64, pattern: '^[a-z][a-z0-9-]{0,63}$' })),
   params: Type.Optional(Type.Record(Type.String({ minLength: 1, maxLength: 64 }), Type.Union([Type.String({ maxLength: 2_048 }), Type.Number()]), { maxProperties: 16 })),
   taskId: Type.Optional(Type.String({ minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]*$' })),
+  description: Type.Optional(Type.String({ maxLength: TASK_DESCRIPTION_MAX_LENGTH })),
   runtimeEnv: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 }, { additionalProperties: false });
 export type CreatePackageRunRequest = Static<typeof CreatePackageRunRequestSchema>;
@@ -352,6 +354,10 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
                 timeoutMs: Math.min(policy?.timeoutMs ?? baseSlice?.timeoutMs ?? 60_000, PACKAGE_SLICE_TIMEOUT_CAP_MS),
               };
           await options.controller.create({ taskId, inputRef, ...(slice === undefined ? {} : { slice }) }, principal);
+          const trimmedDescription = request.body.description?.trim();
+          if (trimmedDescription && options.taskDescriptions?.updateTaskDescription) {
+            await options.taskDescriptions.updateTaskDescription(options.tenantId, taskId, trimmedDescription);
+          }
         }
         const effectiveTaskId = admitted.status === 'admitted' ? taskId : admitted.spec.taskId;
         const effectiveRunId = admitted.status === 'admitted' ? runId : admitted.spec.runId;
@@ -393,7 +399,7 @@ function mapped(reply: FastifyReply, cause: unknown): FastifyReply {
   return sendError(reply, 500, 'PACKAGE_RUN_UNAVAILABLE', cause instanceof Error ? cause.message : 'Package run unavailable', true);
 }
 
-const runFields = new Set(['task', 'params', 'taskId', 'runtimeEnv']);
+const runFields = new Set(['task', 'params', 'taskId', 'description', 'runtimeEnv']);
 function rejectedRunFields(body: unknown): string[] {
   const rejected: string[] = [];
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return ['body'];
