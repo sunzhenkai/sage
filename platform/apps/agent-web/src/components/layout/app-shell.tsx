@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Command as CommandIcon, FileQuestion, FlaskConical, Moon, PanelLeftClose, PanelLeftOpen, Plus, Search, Sun } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { Kbd } from '@/components/ui/misc';
 import { api } from '@/lib/api';
@@ -13,6 +13,39 @@ import { goKeyMap } from '@/lib/shortcuts';
 import { CommandPalette } from './command-palette';
 import { navGroups, navItems } from './nav';
 
+type SecondaryMenuEntry = { id: symbol; toggle: () => void };
+type SecondaryMenuRegistry = {
+  register: (id: symbol, toggle: () => void) => () => void;
+  toggle: () => boolean;
+};
+
+const SecondaryMenuContext = createContext<SecondaryMenuRegistry | null>(null);
+
+export function useRegisterSecondaryMenu(enabled: boolean, toggle: () => void): void {
+  const registry = useContext(SecondaryMenuContext);
+  const toggleRef = useRef(toggle);
+
+  useEffect(() => {
+    toggleRef.current = toggle;
+  }, [toggle]);
+
+  useEffect(() => {
+    if (!registry || !enabled) return;
+    const id = Symbol('secondary-menu');
+    return registry.register(id, () => toggleRef.current());
+  }, [registry, enabled]);
+}
+
+function isPlainLeftClick(event: React.MouseEvent<HTMLAnchorElement>): boolean {
+  return (
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey
+  );
+}
 
 function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -20,6 +53,31 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 export function AppShell() {
+  const { pathname } = useLocation();
+  const secondaryMenuEntriesRef = useRef<SecondaryMenuEntry[]>([]);
+  const secondaryMenu = useMemo<SecondaryMenuRegistry>(
+    () => ({
+      register(id, toggle) {
+        const entries = secondaryMenuEntriesRef.current;
+        const existing = entries.findIndex((entry) => entry.id === id);
+        if (existing >= 0) entries[existing] = { id, toggle };
+        else entries.push({ id, toggle });
+        return () => {
+          const current = secondaryMenuEntriesRef.current;
+          const index = current.findIndex((entry) => entry.id === id);
+          if (index >= 0) current.splice(index, 1);
+        };
+      },
+      toggle() {
+        const entries = secondaryMenuEntriesRef.current;
+        const top = entries[entries.length - 1];
+        if (!top) return false;
+        top.toggle();
+        return true;
+      },
+    }),
+    [],
+  );
   const t = useT();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem('sage.agent-web.nav') ?? '{}') as Record<string, boolean>; } catch { return {}; } });
@@ -50,8 +108,8 @@ export function AppShell() {
   }, [navigate, sidebarCollapsed]);
 
   return (
+    <SecondaryMenuContext.Provider value={secondaryMenu}>
     <div className="flex h-full bg-frame p-0">
-      {/* Sidebar — flush with frame, no border */}
       <aside className={cn("flex shrink-0 flex-col bg-frame transition-[width] duration-200 ease-out", sidebarCollapsed ? "w-[56px]" : "w-[220px]")}>
         <div className={cn('mx-2 mt-2 flex h-8 items-center gap-1', sidebarCollapsed && 'justify-center')}>
           <button type="button" onClick={() => setPaletteOpen(true)} className={cn('flex h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors hover:bg-hover', sidebarCollapsed ? 'size-8 justify-center px-0' : 'flex-1')} title="Sage">
@@ -87,6 +145,11 @@ export function AppShell() {
                     key={to}
                     to={to}
                     title={t(labelKey)}
+                    onClick={(event) => {
+                      const active = pathname === to || pathname.startsWith(`${to}/`);
+                      if (!active || !isPlainLeftClick(event)) return;
+                      if (secondaryMenu.toggle()) event.preventDefault();
+                    }}
                     className={({ isActive }) => cn(
                       'group flex items-center rounded-md text-[13px] font-medium tracking-[-0.01em] text-muted transition-colors hover:bg-hover hover:text-fg',
                       sidebarCollapsed ? 'size-8 shrink-0 justify-center gap-0 p-0' : 'relative h-[30px] gap-2 px-2',
@@ -132,6 +195,7 @@ export function AppShell() {
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     </div>
+    </SecondaryMenuContext.Provider>
   );
 }
 

@@ -3,7 +3,10 @@
  * Everything is FULL WIDTH inside the panel; one gutter (--gutter, 24px) for header, description and content.
  * Header, description and content all sit on the same surface (bg-panel). Cards are opt-in (charts, code, flows).
  */
+import { useCallback, useEffect, useState } from 'react';
+import { useLocation } from 'react-router';
 import { cn } from '@/lib/utils';
+import { useRegisterSecondaryMenu } from './app-shell';
 export { PageHeader, PanelBar as PageToolbar, Crumb, ViewTab, ViewTabs } from './app-shell';
 
 export function PageShell({ children, className }: { children: React.ReactNode; className?: string }) {
@@ -140,6 +143,50 @@ export function Bleed({ children }: { children: React.ReactNode }) {
 }
 
 /** Secondary pane (Chat session list, Settings sub-nav): shared width token, panel bg, hairline right divider. First child is its 44px header. */
-export function SubPane({ children, className }: { children: React.ReactNode; className?: string | undefined }) {
+const SUBPANE_STORAGE_PREFIX = 'sage.agent-web.subpane:';
+
+function readSubPaneCollapsed(storageKey: string): boolean {
+  try {
+    return localStorage.getItem(storageKey) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function SubPane({
+  children,
+  className,
+  collapsible = true,
+  storageKey,
+}: {
+  children: React.ReactNode;
+  className?: string | undefined;
+  collapsible?: boolean | undefined;
+  storageKey?: string | undefined;
+}) {
+  const { pathname } = useLocation();
+  const sectionKey = pathname.split('/')[1] || 'default';
+  const resolvedKey = `${SUBPANE_STORAGE_PREFIX}${storageKey ?? sectionKey}`;
+  const [collapsed, setCollapsed] = useState(() => (collapsible ? readSubPaneCollapsed(resolvedKey) : false));
+
+  useEffect(() => {
+    setCollapsed(collapsible ? readSubPaneCollapsed(resolvedKey) : false);
+  }, [collapsible, resolvedKey]);
+
+  const toggle = useCallback(() => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(resolvedKey, next ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, [resolvedKey]);
+
+  useRegisterSecondaryMenu(collapsible, toggle);
+
+  if (collapsible && collapsed) return null;
   return <section className={cn('flex w-[var(--w-subpane)] shrink-0 flex-col border-r border-line bg-panel', className)}>{children}</section>;
 }
