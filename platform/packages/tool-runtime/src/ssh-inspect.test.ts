@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import {
   BUILTIN_SSH_READONLY_CHECKS,
@@ -109,5 +110,53 @@ describe('ssh-readonly-inspect capability', () => {
     const connFail = await failTools.find((t) => t.name === 'ssh_readonly_inspect')!.execute({ hostAlias: 'host-a', check: 'sshd_policy' }, signal);
     expect(connFail.isError).toBe(true);
     expect(JSON.parse(connFail.content).errorCode).toBe('SSH_CONNECTION_FAILED');
+  });
+
+  it('ships valid bash syntax for all built-in checks and covers auth/login failure auditing', async () => {
+    const scriptsByCheck = new Map<string, string>();
+    const tools = createSshInspectCapabilityTools({
+      targetProvider: provider,
+      commandRunner: async ({ script }) => {
+        execFileSync('bash', ['-n'], { input: script, encoding: 'utf8' });
+        return { stdout: 'ok', stderr: '', exitCode: 0 };
+      },
+    });
+    const inspectTool = tools.find((t) => t.name === 'ssh_readonly_inspect')!;
+
+    for (const check of BUILTIN_SSH_READONLY_CHECKS) {
+      let captured = '';
+      const captureTools = createSshInspectCapabilityTools({
+        targetProvider: provider,
+        commandRunner: async ({ script }) => {
+          captured = script;
+          execFileSync('bash', ['-n'], { input: script, encoding: 'utf8' });
+          return { stdout: 'ok', stderr: '', exitCode: 0 };
+        },
+      });
+      const res = await captureTools.find((t) => t.name === 'ssh_readonly_inspect')!.execute({ hostAlias: 'host-a', check }, signal);
+      expect(res.isError).toBeUndefined();
+      scriptsByCheck.set(check, captured);
+    }
+
+    const authScript = scriptsByCheck.get('auth_summary') ?? '';
+    expect(authScript).toContain('sudo -n lastb');
+    expect(authScript).toContain('lastb_readable=0');
+    expect(authScript).toContain('ssh_24h_failed_total');
+    expect(authScript).toContain('ssh_24h_invalid_user');
+    expect(authScript).toContain('fail2ban-client status sshd');
+
+    const persistScript = scriptsByCheck.get('persistence_and_users') ?? '';
+    expect(persistScript).toContain('uid0_users');
+    expect(persistScript).toContain('root_crontab_lines');
+    expect(persistScript).toContain('authorized_keys_counts');
+
+    const netScript = scriptsByCheck.get('network_exposure') ?? '';
+    expect(netScript).toContain('ufw=not_installed');
+
+    const sysScript = scriptsByCheck.get('system_health') ?? '';
+    expect(sysScript).toContain('checked_at=');
+    expect(sysScript).toContain('failed_unit_names=');
+
+    expect(inspectTool.name).toBe('ssh_readonly_inspect');
   });
 });

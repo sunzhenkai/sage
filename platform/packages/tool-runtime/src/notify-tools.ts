@@ -70,9 +70,12 @@ export function buildChannelRequest(
       ...asHeaders(cfg['headers']),
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     };
+    const level = message.severity === 'critical' ? 'error' : message.severity === 'warning' ? 'warning' : 'info';
     const body = JSON.stringify({
       title: message.title,
       content: message.message,
+      format: 'markdown',
+      level,
       severity: message.severity,
       source: 'sage',
       ...(message.taskId ? { taskId: message.taskId } : {}),

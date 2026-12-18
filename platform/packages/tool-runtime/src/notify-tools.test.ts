@@ -21,6 +21,29 @@ describe('notify-tools', () => {
     );
     expect(hela.url).toBe('http://hela.lan/api/v1/messages');
     expect(hela.headers['Authorization']).toBe('Bearer tok');
+    expect(JSON.parse(hela.body)).toMatchObject({
+      title: 'Disk Full',
+      content: '95% used',
+      format: 'markdown',
+      level: 'warning',
+      severity: 'warning',
+      source: 'sage',
+      taskId: 't-1',
+    });
+
+    const helaCrit = buildChannelRequest(
+      { id: 'h', name: 'Hela', kind: 'hela', config: { baseUrl: 'http://hela.lan' } },
+      { severity: 'critical', title: 'Alert', message: 'Boom' },
+      1_700_000_000_000
+    );
+    expect(JSON.parse(helaCrit.body)).toMatchObject({ format: 'markdown', level: 'error', severity: 'critical' });
+
+    const helaInfo = buildChannelRequest(
+      { id: 'h', name: 'Hela', kind: 'hela', config: { baseUrl: 'http://hela.lan' } },
+      { severity: 'info', title: 'OK', message: 'All good' },
+      1_700_000_000_000
+    );
+    expect(JSON.parse(helaInfo.body)).toMatchObject({ format: 'markdown', level: 'info', severity: 'info' });
 
     const feishu = buildChannelRequest(
       { id: 'fs', name: 'Feishu', kind: 'feishu', config: { webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/abc', secret: 'sec' } },
