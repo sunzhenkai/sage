@@ -23,7 +23,7 @@ import { api } from '@/lib/api';
 import { errorDisplay } from '@/lib/error-message';
 import { useT } from '@/lib/i18n';
 import type { TaskRuntimeEnvInput, TaskStatus } from '@/lib/types';
-import { cn, formatTime, relativeTime, shortDate, shortId } from '@/lib/utils';
+import { cn, formatTime, localDayKey, recentLocalDays, relativeTime, shortId } from '@/lib/utils';
 
 import { ChartCard, Donut, Legend, StackedBars, useChartTheme, type Series } from '@/components/charts';
 
@@ -65,9 +65,10 @@ export function TasksPage() {
   const dist = statuses.map((s) => ({ name: t(statusKeys[s]), value: all.filter((x) => x.status === s).length, color: ct.status[s] ?? ct.series[5]! }));
   const trendSeries: Series[] = (['succeeded', 'failed', 'running', 'paused'] as TaskStatus[]).map((s) => ({ key: s, label: t(statusKeys[s]), color: ct.status[s]! }));
   const succeededPct = all.length ? Math.round((all.filter((x) => x.status === 'succeeded').length / all.length) * 100) : 0;
-  const trend = Array.from({ length: 14 }, (_, i) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 13 + i); const key = d.toISOString().slice(0, 10);
-    const inDay = all.filter((x) => String(x.projectionUpdatedAt ?? '').slice(0, 10) === key);
-    return { label: shortDate(d), ...Object.fromEntries(trendSeries.map((s) => [s.key, inDay.filter((x) => x.status === s.key).length])) }; });
+  const trend = recentLocalDays(14).map(({ key, label }) => {
+    const inDay = all.filter((x) => localDayKey(x.projectionUpdatedAt) === key);
+    return { label, ...Object.fromEntries(trendSeries.map((s) => [s.key, inDay.filter((x) => x.status === s.key).length])) };
+  });
   return (
     <>
       <PageHeader title={t('nav.tasks')}

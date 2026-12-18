@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguagePref } from './i18n';
-import { formatTime, relativeTime, relativeTimeShort, shortDate } from './utils';
+import { formatTime, localDayKey, recentLocalDays, relativeTime, relativeTimeShort, shortDate } from './utils';
 
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 
@@ -86,5 +86,25 @@ describe('shortDate', () => {
   it('follows the requested locale', () => {
     expect(shortDate(at(0), 'en')).toMatch(/Jan/);
     expect(shortDate(at(0), 'zh-CN')).toMatch(/1月/);
+  });
+});
+
+describe('localDayKey and recentLocalDays', () => {
+  it('returns null for missing or invalid timestamps', () => {
+    expect(localDayKey(undefined)).toBeNull();
+    expect(localDayKey('')).toBeNull();
+    expect(localDayKey('not-a-date')).toBeNull();
+  });
+
+  it('buckets same-day ISO timestamps into the trailing local day regardless of timezone', () => {
+    const now = new Date('2026-12-18T11:46:00.000Z');
+    const days = recentLocalDays(14, now, 'en');
+    expect(days).toHaveLength(14);
+    const today = days.at(-1)!;
+    const yesterday = days.at(-2)!;
+    expect(today.key).toBe(localDayKey(now));
+    expect(localDayKey('2026-12-18T11:45:21.766Z')).toBe(today.key);
+    expect(localDayKey(new Date(today.date.getTime() + 5 * 60_000).toISOString())).toBe(today.key);
+    expect(localDayKey(new Date(today.date.getTime() - 1_000).toISOString())).toBe(yesterday.key);
   });
 });
