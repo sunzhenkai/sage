@@ -68,5 +68,6 @@ export const EXCLUDED_PATHS = [
   '/livez',
   '/readyz',
   '/internal/schedule-dispatch/releases/:releaseId',
+  '/internal/schedule-dispatch/runs',
   '/mcp',
 ] as const;

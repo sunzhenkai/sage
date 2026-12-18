@@ -1,8 +1,7 @@
 import { bundleWorkflowCode, Worker, type NativeConnection, type WorkerStatus } from '@temporalio/worker';
-import { WorkflowClient } from '@temporalio/client';
 import { PostgresAgentAuthorityStore, PostgresConsumptionLedger, PostgresScheduleStore } from '@sage/agent-state-postgres';
 import type { AgentTaskSpecStorePort } from '@sage/platform-ports';
-import { resolveRuntimeEnv, TASK_NAMESPACE, TASK_QUEUE, TASK_TARGET, TASK_TYPE } from '@sage/task-domain';
+import { resolveRuntimeEnv, TASK_NAMESPACE } from '@sage/task-domain';
 import { normalizeHarnixSettings } from '@sage/local-runtime';
 import { buildSnapshotEgressConnector } from '@sage/tool-runtime';
 import { SCHEDULE_DISPATCHER_TASK_QUEUE } from '@sage/temporal-schedules';
@@ -53,6 +52,36 @@ const httpReleaseResolver = (config: ScheduleDispatcherConfig): DispatcherReleas
   };
 };
 
+export interface ScheduleRunStartInput {
+  readonly taskId: string;
+  readonly inputRef: string;
+  readonly slice?: { readonly maxTurns: number; readonly maxToolCalls: number; readonly maxTokens: number; readonly timeoutMs: number };
+}
+
+/** 经 agent-api 内部控制面启动定时任务，确保落盘 task_routing 并使用统一的 workflowId 规则。 */
+export const httpScheduleRunStarter = (
+  config: Pick<ScheduleDispatcherConfig, 'apiBaseUrl' | 'serviceToken'>,
+  fetchImpl: typeof fetch = fetch
+) => async (input: ScheduleRunStartInput): Promise<void> => {
+  const response = await fetchImpl(`${config.apiBaseUrl}/internal/schedule-dispatch/runs`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(config.serviceToken === undefined ? {} : { authorization: `Bearer ${config.serviceToken}` })
+    },
+    body: JSON.stringify({
+      taskId: input.taskId,
+      inputRef: input.inputRef,
+      ...(input.slice === undefined ? {} : { slice: input.slice })
+    }),
+    signal: AbortSignal.timeout(15_000)
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`SCHEDULE_RUN_START_FAILED: dispatch start HTTP ${response.status}${detail ? `: ${detail.slice(0, 256)}` : ''}`);
+  }
+};
+
 export interface ScheduleDispatcherRuntime {
   readonly worker: Worker;
   readonly ready: (status: WorkerStatus) => boolean;
@@ -66,7 +95,6 @@ export async function createScheduleDispatcher(config: ScheduleDispatcherConfig,
   const workflowBundle = await bundleWorkflowCode({
     workflowsPath: new URL('../../../packages/temporal-schedules/src/workflows.ts', import.meta.url).pathname
   });
-  const workflowClient = new WorkflowClient({ connection: native, namespace: TASK_NAMESPACE });
   const activities = createScheduleDispatcherActivities({
     scheduleStore,
     ledger,
@@ -127,18 +155,7 @@ export async function createScheduleDispatcher(config: ScheduleDispatcherConfig,
       }
       return snapshot;
     },
-    startRun: async ({ taskId, inputRef, slice }) => {
-      // 与 temporal-routing 的 workflowIdFor 同构（worker 不依赖控制面路由包）。
-      const workflowId = `${config.tenantId}:${taskId}`;
-      const input = {
-        schemaVersion: '1' as const, taskType: TASK_TYPE, taskId, tenantId: config.tenantId,
-        workflowId, targetId: TASK_TARGET, inputRef, attempt: 1,
-        maxSlices: 1,
-        sliceDelayMs: 100,
-        slice: slice ?? { maxTurns: 1, maxToolCalls: 4, maxTokens: 8_000, timeoutMs: 60_000 }
-      };
-      await workflowClient.start('AgentTaskWorkflow', { workflowId, taskQueue: TASK_QUEUE, args: [input] });
-    },
+    startRun: httpScheduleRunStarter(config),
     now: () => new Date()
   });
   const worker = await Worker.create({

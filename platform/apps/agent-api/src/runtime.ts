@@ -33,6 +33,7 @@ import { registerAppsRoutes } from './apps-api.js';
 import { registerAppRunsRoutes } from './app-runs-api.js';
 import { registerPackageRunsRoutes, type ResolvedReleaseLockPayload } from './runs-api.js';
 import { resolveDispatchRelease } from './schedule-dispatch-release.js';
+import { registerScheduleDispatchRunRoute } from './schedule-dispatch-runs.js';
 import { buildSnapshotEgressConnector, SNAPSHOT_EGRESS_ALLOWLIST_ENV } from './package-snapshots.js';
 import { registerRunAgentSettingsRoutes } from './run-agent-settings-api.js';
 import { registerMcpRoutes } from './mcp/index.js';
@@ -375,6 +376,11 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
       } catch {
         return reply.code(404).send({ error: { code: 'RELEASE_NOT_FOUND', retryable: false } });
       }
+    });
+    registerScheduleDispatchRunRoute(app, {
+      controller,
+      principal: config.principal,
+      ...(scheduleDispatchToken === undefined ? {} : { serviceToken: scheduleDispatchToken })
     });
 
     // 统一裁决端点（D6）。本地模式以 Postgres effect 台账 + service token 认证；
