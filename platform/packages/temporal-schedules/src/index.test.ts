@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryScheduleFake } from '@sage/local-fakes';
 import type { ScheduleDefinition, ScheduleOccurrence, SchedulePort, ScheduleRef, ScheduleTriggerEvent } from '@sage/platform-ports';
-import { runScheduleDispatchConformance, runScheduleLifecycleConformance, dispatcherOccurrenceId, dispatcherOccurrenceKey, type ScheduleConformanceDriver, type ScheduleConformanceEvent } from './index.js';
+import { runScheduleDispatchConformance, runScheduleLifecycleConformance, dispatcherOccurrenceId, dispatcherOccurrenceKey, SCHEDULE_TRIGGER_DISPATCHER_WORKFLOW_TYPE, ScheduleTriggerDispatcher, toTemporalCronExpression, type ScheduleConformanceDriver, type ScheduleConformanceEvent } from './index.js';
+import * as scheduleWorkflows from './workflows.js';
 
 const baseDefinition: ScheduleDefinition = {
   schemaVersion: '1',
@@ -80,5 +81,15 @@ describe('dispatcher workflow pure semantics', () => {
     // 同一 start time 反复推导一致（replay 稳定）；不同 start time 互异。
     expect(dispatcherOccurrenceId(new Date(start))).toBe(occurrenceId);
     expect(dispatcherOccurrenceId(new Date('2026-08-29T10:00:00.000Z'))).not.toBe(occurrenceId);
+  });
+
+  it('exports the workflow function under the exact dotted workflowType name', () => {
+    const exported = (scheduleWorkflows as Record<string, unknown>)[SCHEDULE_TRIGGER_DISPATCHER_WORKFLOW_TYPE];
+    expect(exported).toBe(ScheduleTriggerDispatcher);
+  });
+
+  it('passes canonical 5-field cron expressions to Temporal without prepending a 6th leading field', () => {
+    expect(toTemporalCronExpression('20 * * * *')).toBe('20 * * * *');
+    expect(toTemporalCronExpression('  0 9 * * *  ')).toBe('0 9 * * *');
   });
 });

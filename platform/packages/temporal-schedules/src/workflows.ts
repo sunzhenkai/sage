@@ -106,3 +106,7 @@ export async function ScheduleTriggerDispatcher(input: ScheduleDispatcherWorkflo
   }
   return state;
 }
+
+// Temporal Schedule action invokes workflowType = SCHEDULE_TRIGGER_DISPATCHER_WORKFLOW_TYPE
+// ('ScheduleTriggerDispatcher.v1'), so re-export under the exact dotted workflow type name.
+export { ScheduleTriggerDispatcher as 'ScheduleTriggerDispatcher.v1' };

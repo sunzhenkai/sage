@@ -11,6 +11,14 @@ export class TemporalScheduleAdapterError extends Error implements ScheduleError
   }
 }
 
+/**
+ * Temporal Schedules parses 5-field cron as `min hour dom month dow` (with second=0),
+ * 6-field cron as `min hour dom month dow year` (no seconds), and 7-field cron as
+ * `sec min hour dom month dow year`. Pass canonical 5-field expressions through directly
+ * rather than prepending `0 ` (which shifts minute -> hour and hour -> day-of-month).
+ */
+export const toTemporalCronExpression = (expression: string): string => expression.trim();
+
 const facilityId = (ref: ScheduleRef): string => `sage-schedule:${ref.tenantId}:${ref.scheduleId}`;
 
 const overlapMap = { SKIP: 'SKIP', ALLOW: 'ALLOW_ALL', BUFFER_ONE: 'BUFFER_ONE' } as const;
@@ -172,8 +180,7 @@ export class TemporalScheduleAdapter implements SchedulePort {
 
   #spec(definition: ScheduleDefinition): ScheduleOptions['spec'] {
     if (definition.trigger.kind === 'cron') {
-      // Temporal cron 表达式为 6-7 段（含秒）；canonical 为 5 段，补秒位并固定为整分触发。
-      return { cronExpressions: [`0 ${definition.trigger.expression}`], timezone: definition.trigger.timezone };
+      return { cronExpressions: [toTemporalCronExpression(definition.trigger.expression)], timezone: definition.trigger.timezone };
     }
     return { intervals: [{ every: definition.trigger.everyMs, offset: 0 }] };
   }

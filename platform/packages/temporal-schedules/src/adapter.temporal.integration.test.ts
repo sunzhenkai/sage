@@ -56,4 +56,52 @@ describe.skipIf(!address)('TemporalScheduleAdapter vertical integration', () => 
       await adapter.remove({ tenantId: definition.tenantId, scheduleId: definition.scheduleId }).catch(() => undefined);
     }
   });
+
+  it('schedules canonical 5-field cron expressions at the exact wall-clock time in timezone', async () => {
+    const adapter = await TemporalScheduleAdapter.connect({ address: address!, namespace });
+    const hourlyDef: ScheduleDefinition = {
+      ...baseDefinition,
+      scheduleId: `${unique}-cron-hourly20`,
+      trigger: { kind: 'cron', expression: '20 * * * *', timezone: 'Asia/Shanghai' }
+    };
+    const dailyDef: ScheduleDefinition = {
+      ...baseDefinition,
+      scheduleId: `${unique}-cron-daily09`,
+      trigger: { kind: 'cron', expression: '0 9 * * *', timezone: 'Asia/Shanghai' }
+    };
+    try {
+      await adapter.create(hourlyDef);
+      await adapter.create(dailyDef);
+      const hourlyNext = await adapter.nextFireAtMs!({ tenantId: hourlyDef.tenantId, scheduleId: hourlyDef.scheduleId });
+      const dailyNext = await adapter.nextFireAtMs!({ tenantId: dailyDef.tenantId, scheduleId: dailyDef.scheduleId });
+      expect(hourlyNext).toBeDefined();
+      expect(dailyNext).toBeDefined();
+
+      const partsInShanghai = (ms: number) => {
+        const fmt = new Intl.DateTimeFormat('en-US', {
+          timeZone: 'Asia/Shanghai',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false
+        });
+        const map = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+        return { hour: Number(map.hour), minute: Number(map.minute), second: Number(map.second) };
+      };
+
+      const hourlyParts = partsInShanghai(hourlyNext!);
+      expect(hourlyParts.minute).toBe(20);
+      expect(hourlyParts.second).toBe(0);
+      expect(hourlyNext! - Date.now()).toBeLessThanOrEqual(61 * 60 * 1000);
+
+      const dailyParts = partsInShanghai(dailyNext!);
+      expect(dailyParts.hour).toBe(9);
+      expect(dailyParts.minute).toBe(0);
+      expect(dailyParts.second).toBe(0);
+      expect(dailyNext! - Date.now()).toBeLessThanOrEqual(24 * 60 * 60 * 1000 + 60_000);
+    } finally {
+      await adapter.remove({ tenantId: hourlyDef.tenantId, scheduleId: hourlyDef.scheduleId }).catch(() => undefined);
+      await adapter.remove({ tenantId: dailyDef.tenantId, scheduleId: dailyDef.scheduleId }).catch(() => undefined);
+    }
+  });
 });
