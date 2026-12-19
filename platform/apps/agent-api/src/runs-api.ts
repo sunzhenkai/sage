@@ -15,7 +15,7 @@ import {
 import type { AgentTaskSpecStorePort } from '@sage/platform-ports';
 import type { ReleasePayload } from '@sage/agent-release-registry';
 import type { AuthenticatedPrincipal } from '@sage/app-contracts';
-import { resolvePackageRunConnection, TASK_DESCRIPTION_MAX_LENGTH } from '@sage/task-domain';
+import { DEFAULT_SLICE_MAX_TOKENS, MAX_SLICE_MAX_TOKENS, resolvePackageRunConnection, TASK_DESCRIPTION_MAX_LENGTH } from '@sage/task-domain';
 import type { ProviderConnectionStore, ResolvedRuntimeEnvSnapshot, RunAgentSettingsStore, TaskPackageInputStore, TaskPackageInputRecord, TaskProjectionQueryStore } from '@sage/task-domain';
 import type { ControlledEgressConnectorPort } from '@sage/tool-runtime';
 import { fetchPackageSnapshots, PackageSnapshotError } from './package-snapshots.js';
@@ -354,7 +354,7 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
             : {
                 maxTurns: Math.min(policy?.maxTurns ?? baseSlice?.maxTurns ?? 8, 24),
                 maxToolCalls: Math.min(policy?.maxToolCalls ?? baseSlice?.maxToolCalls ?? 16, 64),
-                maxTokens: Math.min(policy?.maxTokens ?? baseSlice?.maxTokens ?? 32_000, 200_000),
+                maxTokens: Math.min(policy?.maxTokens ?? baseSlice?.maxTokens ?? DEFAULT_SLICE_MAX_TOKENS, MAX_SLICE_MAX_TOKENS),
                 timeoutMs: Math.min(policy?.timeoutMs ?? baseSlice?.timeoutMs ?? 60_000, PACKAGE_SLICE_TIMEOUT_CAP_MS),
               };
           await options.controller.create({ taskId, inputRef, ...(slice === undefined ? {} : { slice }) }, principal);
@@ -426,8 +426,8 @@ function packageRunSliceLimits(budgets?: PackageRunManifestSummary['budgets'], c
   return {
     maxTurns: budgets?.maxTurns !== undefined ? Math.min(budgets.maxTurns, 24) : (hasRuntimeCapability ? 12 : 1),
     maxToolCalls: Math.min(budgets?.maxToolCalls ?? (hasRuntimeCapability ? 32 : 4), 64),
-    // 预算钳制须覆盖平台输入快照上限（512 KiB ≈ 128k token）+ 输出，不得静默削弱声明预算。
-    maxTokens: Math.min(budgets?.maxTokens ?? 8_000, 200_000),
+    // 整次运行累计 input + output 总 token 预算（默认 1M，平台上限 10M）。
+    maxTokens: Math.min(budgets?.maxTokens ?? DEFAULT_SLICE_MAX_TOKENS, MAX_SLICE_MAX_TOKENS),
     timeoutMs: Math.min(budgets?.maxDurationMs ?? 10_000, PACKAGE_SLICE_TIMEOUT_CAP_MS)
   };
 }

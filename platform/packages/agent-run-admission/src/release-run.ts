@@ -132,11 +132,14 @@ export function packageRunIdempotencyKey(tenantId: string, releaseId: string, in
   return createHash('sha256').update(`${tenantId}\u0000${releaseId}\u0000${inputDigest}`).digest('hex');
 }
 
+export const DEFAULT_PACKAGE_MAX_TOKENS = 1_000_000;
+export const MAX_PACKAGE_MAX_TOKENS = 10_000_000;
+
 function buildSpecDraft(input: PackageRunAdmissionInput): AdmissionSpecDraftV1 {
   const goalRef = `goal://package/${input.release.packageId}/${input.release.packageVersion}/${input.manifest.entry}`;
   const skillRefs = [...input.manifest.skillRefs];
   const budget = input.manifest.budgets;
-  const maxTokens = budget?.maxTokens ?? 32_000;
+  const maxTokens = budget?.maxTokens ?? DEFAULT_PACKAGE_MAX_TOKENS;
   const maxToolCalls = budget?.maxToolCalls ?? 32;
   return {
     schemaVersion: '1',

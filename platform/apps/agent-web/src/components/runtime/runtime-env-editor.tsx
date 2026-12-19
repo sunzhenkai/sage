@@ -418,6 +418,43 @@ export function RuntimeEnvEditor({
         </Field>
       </div>
 
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field label={t('runtimeProfiles.maxTokensLabel')}>
+          <Input
+            type="number"
+            min={1}
+            max={10_000_000}
+            step={10000}
+            placeholder="1000000"
+            value={value.executionPolicy?.maxTokens ?? ''}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              const nextPolicy = { ...(value.executionPolicy ?? {}) };
+              if (e.target.value !== '' && Number.isInteger(n) && n >= 1) nextPolicy.maxTokens = Math.min(n, 10_000_000);
+              else delete nextPolicy.maxTokens;
+              update({ executionPolicy: Object.keys(nextPolicy).length ? nextPolicy : undefined });
+            }}
+          />
+        </Field>
+        <Field label={t('runtimeProfiles.timeoutMsLabel')}>
+          <Input
+            type="number"
+            min={100}
+            max={600_000}
+            step={1000}
+            placeholder="300000"
+            value={value.executionPolicy?.timeoutMs ?? ''}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              const nextPolicy = { ...(value.executionPolicy ?? {}) };
+              if (e.target.value !== '' && Number.isInteger(n) && n >= 100) nextPolicy.timeoutMs = Math.min(n, 600_000);
+              else delete nextPolicy.timeoutMs;
+              update({ executionPolicy: Object.keys(nextPolicy).length ? nextPolicy : undefined });
+            }}
+          />
+        </Field>
+      </div>
+
       <Field label={t('runtimeProfiles.envVarsLabel')}>
         <Textarea
           rows={2}

@@ -95,6 +95,18 @@ export function createScheduleDispatcherActivities(options: CreateScheduleDispat
         const snapshots = await fetchScheduleInputSnapshots(dataSources, options.snapshotConnector);
         const references = [...resolved.references, ...(resolved.declaredSchemaAsset === undefined ? [] : [resolved.declaredSchemaAsset])];
 
+        const resolvedRuntimeEnv = options.resolveRuntimeEnv
+          ? await options.resolveRuntimeEnv({ tenantId: ref.tenantId, scheduleId: ref.scheduleId, appId: resolved.release.packageId })
+          : undefined;
+        const executionPolicyOverride = (resolvedRuntimeEnv as {
+          readonly executionPolicy?: {
+            readonly maxTurns?: number;
+            readonly maxToolCalls?: number;
+            readonly maxTokens?: number;
+            readonly timeoutMs?: number;
+          };
+        } | undefined)?.executionPolicy;
+
         const result = await admitScheduleTrigger({
           tenantId: ref.tenantId,
           principalRef: `principal://schedule/${ref.scheduleId}`,
@@ -108,10 +120,8 @@ export function createScheduleDispatcherActivities(options: CreateScheduleDispat
           specStore: options.specStore,
           idempotencyStore: options.idempotencyStore,
           auditOutbox: options.auditOutbox,
+          ...(executionPolicyOverride === undefined ? {} : { executionPolicyOverride }),
           writePackageInput: async (record) => {
-            const resolvedRuntimeEnv = options.resolveRuntimeEnv
-              ? await options.resolveRuntimeEnv({ tenantId: ref.tenantId, scheduleId: ref.scheduleId, appId: resolved.release.packageId })
-              : undefined;
             await options.writePackageInput(resolvedRuntimeEnv === undefined ? record : { ...record, resolvedRuntimeEnv });
           },
           startRun: options.startRun,

@@ -5,6 +5,7 @@ import { defaultPayloadConverter } from '@temporalio/common';
 import type { CrossChainCorrelation, CrossChainTelemetryRecorder } from '@sage/observability';
 import type { CredentialProvider, SecretRef } from '@sage/platform-ports';
 import {
+  DEFAULT_SLICE_MAX_TOKENS,
   TASK_CONTROL_SIGNAL, TASK_NAMESPACE, TASK_QUEUE, TASK_STATE_QUERY, TASK_TARGET, TASK_TYPE, isAgentSliceResult,
   assertCoordinatorTargetSnapshot,
   type AgentTaskWorkflowInput, type CreateTaskRequest, type RouteCandidateEvaluation, type RouteDecision,
@@ -641,7 +642,7 @@ function workflowInputFromRequest(request: CreateTaskRequest, identity: {
   };
 }
 
-const defaultSlice = { maxTurns: 1, maxToolCalls: 4, maxTokens: 8_000, timeoutMs: 10_000 } as const;
+const defaultSlice = { maxTurns: 1, maxToolCalls: 4, maxTokens: DEFAULT_SLICE_MAX_TOKENS, timeoutMs: 10_000 } as const;
 function workflowIdFor(tenantId: string, taskId: string): string {
   const digest = createHash('sha256').update(`${tenantId}:${taskId}`).digest('hex').slice(0, 20);
   return `sage-task-${taskId.slice(0, 80)}-${digest}`;

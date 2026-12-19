@@ -139,4 +139,33 @@ describe('runtime-profiles-api', () => {
     });
     expect(res.statusCode).toBe(400);
   });
+
+  it('accepts executionPolicy.maxTokens up to 10M and rejects values above the cap', async () => {
+    const store = new InMemoryRuntimeProfileStore();
+    const app = Fastify();
+    registerRuntimeProfilesRoutes(app, { tenantId: 'tenant-local', store, authenticator: auth });
+
+    const okRes = await app.inject({
+      method: 'POST',
+      url: '/v1/runtime-profiles',
+      payload: {
+        id: 'high-budget',
+        name: 'High Budget',
+        config: { executionPolicy: { maxTokens: 10_000_000, timeoutMs: 300_000 } },
+      },
+    });
+    expect(okRes.statusCode).toBe(201);
+    expect(okRes.json().config.executionPolicy).toEqual({ maxTokens: 10_000_000, timeoutMs: 300_000 });
+
+    const tooHighRes = await app.inject({
+      method: 'POST',
+      url: '/v1/runtime-profiles',
+      payload: {
+        id: 'over-budget',
+        name: 'Over Budget',
+        config: { executionPolicy: { maxTokens: 10_000_001 } },
+      },
+    });
+    expect(tooHighRes.statusCode).toBe(400);
+  });
 });

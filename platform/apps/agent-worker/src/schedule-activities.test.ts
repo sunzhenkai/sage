@@ -222,6 +222,35 @@ describe('schedule dispatcher activities', () => {
     });
     expect(recordedSlices[0]).toEqual({ maxTurns: 12, maxToolCalls: 40, maxTokens: 60_000, timeoutMs: 240_000 });
   });
+
+  it('applies resolvedRuntimeEnv executionPolicy.maxTokens override and 1M default on schedule dispatch', async () => {
+    const store = new InMemoryScheduleControlStore();
+    await snapshot(store);
+    const recordedSlices: unknown[] = [];
+    const activities = createScheduleDispatcherActivities({
+      scheduleStore: store,
+      ledger: ledgerOk(),
+      releaseResolver: resolver({
+        resolveRelease: async () => ({
+          ...resolution,
+          manifest: { ...manifest, capabilityRefs: ['capability://net-probe-readonly/v1'] },
+          references: []
+        })
+      }),
+      specStore: specStore(),
+      idempotencyStore: idempotencyStore(),
+      auditOutbox: auditOutbox(),
+      resolveRuntimeEnv: async () => ({
+        executionPolicy: { maxTokens: 2_500_000, maxTurns: 18 }
+      }),
+      writePackageInput: async () => undefined,
+      startRun: async (input) => { recordedSlices.push(input.slice); },
+      now: () => new Date(10_000)
+    });
+    const res = await activities.dispatchScheduleOccurrence(dispatchInput('policy-1'));
+    expect(res.outcome).toBe('SUCCEEDED');
+    expect(recordedSlices[0]).toMatchObject({ maxTurns: 18, maxTokens: 2_500_000 });
+  });
 });
 
 function createLedgerlessHarness(store: ScheduleControlStore) {

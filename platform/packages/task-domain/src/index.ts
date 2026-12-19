@@ -52,11 +52,14 @@ export const TaskControlSchema = Type.Object({
 }, { additionalProperties: false, $id: 'TaskControl.v1' });
 export type TaskControl = Static<typeof TaskControlSchema>;
 
+export const DEFAULT_SLICE_MAX_TOKENS = 1_000_000;
+export const MAX_SLICE_MAX_TOKENS = 10_000_000;
+
 export const TaskSliceLimitsSchema = Type.Object({
   maxTurns: Type.Integer({ minimum: 1, maximum: 24 }),
   maxToolCalls: Type.Integer({ minimum: 0, maximum: 64 }),
-  // 上限对齐包运行预算钳制（runs-api 200k：须覆盖 512 KiB 输入快照 ≈128k token + 输出，不静默削弱声明预算）。
-  maxTokens: Type.Integer({ minimum: 1, maximum: 200_000 }),
+  // 整次运行累计 input + output 总 token 预算上限（单轮输出仍由 worker 独立封顶）。
+  maxTokens: Type.Integer({ minimum: 1, maximum: MAX_SLICE_MAX_TOKENS }),
   // 上限对齐 live provider 真实推理（活动 startToClose 5 分钟 + 重试余量）；echo 执行毫秒级完成不受影响。
   timeoutMs: Type.Integer({ minimum: 100, maximum: 600_000 })
 }, { additionalProperties: false, $id: 'TaskSliceLimits.v1' });

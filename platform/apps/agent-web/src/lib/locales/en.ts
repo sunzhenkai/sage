@@ -1297,6 +1297,8 @@ export const en = {
     permissionModeLabel: 'Permission mode',
     maxTurnsLabel: 'Max turns',
     maxToolCallsLabel: 'Max tool calls',
+    maxTokensLabel: 'Max total tokens',
+    timeoutMsLabel: 'Timeout (ms)',
     emptyTitle: 'No runtime profiles',
     emptyHint: 'Create a reusable Runtime Profile to share harness and environment settings across tasks.',
     previewTitle: 'Resolved Snapshot Preview',

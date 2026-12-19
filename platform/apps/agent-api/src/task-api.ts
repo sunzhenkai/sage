@@ -10,6 +10,8 @@ import { ProductionApiAdmissionRuntime } from './production-runtime.js';
 
 import {
   CreateTaskRequestSchema,
+  DEFAULT_SLICE_MAX_TOKENS,
+  MAX_SLICE_MAX_TOKENS,
   TASK_DESCRIPTION_MAX_LENGTH,
   type CreateTaskRequest, type ResolvedRuntimeEnvSnapshot, type StandaloneTaskInputStore, type TaskArtifactReference, type TaskListFilter, type TaskPackageInputStore, type TaskProjectionQueryStore, type TaskQueryResult
 } from '@sage/task-domain';
@@ -281,7 +283,7 @@ export function registerTaskRoutes(app: FastifyInstance, controller: TaskControl
         ? {
             maxTurns: Math.min(rawSlice?.maxTurns ?? policy.maxTurns ?? 8, 24),
             maxToolCalls: Math.min(rawSlice?.maxToolCalls ?? policy.maxToolCalls ?? 16, 64),
-            maxTokens: Math.min(rawSlice?.maxTokens ?? policy.maxTokens ?? 32_000, 200_000),
+            maxTokens: Math.min(rawSlice?.maxTokens ?? policy.maxTokens ?? DEFAULT_SLICE_MAX_TOKENS, MAX_SLICE_MAX_TOKENS),
             timeoutMs: Math.min(rawSlice?.timeoutMs ?? policy.timeoutMs ?? 180_000, 600_000),
           }
         : undefined;

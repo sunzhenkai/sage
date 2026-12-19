@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
+  MAX_SLICE_MAX_TOKENS,
   RUNTIME_PROFILE_ID_PATTERN,
   RuntimeEnvValidationError,
   resolveRuntimeEnv,
@@ -205,8 +206,8 @@ export function parseTaskRuntimeEnvInput(raw: unknown): { readonly value?: TaskR
     if (ep.maxToolCalls !== undefined && (typeof ep.maxToolCalls !== 'number' || !Number.isInteger(ep.maxToolCalls) || ep.maxToolCalls < 0 || ep.maxToolCalls > 64)) {
       return { error: 'executionPolicy.maxToolCalls must be an integer between 0 and 64' };
     }
-    if (ep.maxTokens !== undefined && (typeof ep.maxTokens !== 'number' || !Number.isInteger(ep.maxTokens) || ep.maxTokens < 1 || ep.maxTokens > 200_000)) {
-      return { error: 'executionPolicy.maxTokens must be an integer between 1 and 200000' };
+    if (ep.maxTokens !== undefined && (typeof ep.maxTokens !== 'number' || !Number.isInteger(ep.maxTokens) || ep.maxTokens < 1 || ep.maxTokens > MAX_SLICE_MAX_TOKENS)) {
+      return { error: `executionPolicy.maxTokens must be an integer between 1 and ${MAX_SLICE_MAX_TOKENS}` };
     }
     if (ep.timeoutMs !== undefined && (typeof ep.timeoutMs !== 'number' || !Number.isInteger(ep.timeoutMs) || ep.timeoutMs < 100 || ep.timeoutMs > 600_000)) {
       return { error: 'executionPolicy.timeoutMs must be an integer between 100 and 600000' };

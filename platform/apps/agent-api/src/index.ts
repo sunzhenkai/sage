@@ -30,7 +30,7 @@ import {
 } from '@sage/app-contracts';
 import { AgentObservability } from '@sage/observability';
 import { ChatStoreError, outputAsReferenceOnly, type ChatStore } from '@sage/chat-domain';
-import { resolveConnectionModel, type ProviderConnectionStore, type RunAgentSettingsStore } from '@sage/task-domain';
+import { DEFAULT_SLICE_MAX_TOKENS, resolveConnectionModel, type ProviderConnectionStore, type RunAgentSettingsStore } from '@sage/task-domain';
 import type { SecretBackend } from '@sage/secret-vault';
 import { registerChatPromotionRoute, type RegisterPromotionOptions } from './promotion.js';
 import { runChatAgentPath, type ChatCanonicalCompatibilityOptions } from './chat-compatibility.js';
@@ -254,7 +254,7 @@ export async function createChatApi(options: CreateChatApiOptions): Promise<Fast
         schemaVersion: '1', runId: run.runId, sessionRef: `session://${run.sessionId}`,
         input: messages.map((message) => `${message.role}: ${textOf(message.parts)}`).join('\n'),
         skillRefs: [], requiredCapabilities: ['events'],
-        limits: { maxTurns: 4, maxToolCalls: 16, maxTokens: 32_000, deadlineAt: new Date(started + 60_000).toISOString() }
+        limits: { maxTurns: 4, maxToolCalls: 16, maxTokens: DEFAULT_SLICE_MAX_TOKENS, deadlineAt: new Date(started + 60_000).toISOString() }
       };
       options.onSequencingEvidence?.({ step: 'local-agent-client.run.invoked', messageId: userMessage.messageId, runId, observedAt: now().toISOString() });
       execution = await runChatAgentPath({

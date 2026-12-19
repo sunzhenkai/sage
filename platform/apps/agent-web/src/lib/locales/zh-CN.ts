@@ -1300,6 +1300,8 @@ export const zhCN = {
     permissionModeLabel: '权限模式',
     maxTurnsLabel: '最大轮次',
     maxToolCallsLabel: '最大工具调用',
+    maxTokensLabel: '最大总 Token',
+    timeoutMsLabel: '超时（毫秒）',
     emptyTitle: '暂无运行环境模板',
     emptyHint: '创建可复用模板，在 App、定时任务与一次性任务间共享运行时配置。',
     previewTitle: '合并快照预览',

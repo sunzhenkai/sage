@@ -2,7 +2,15 @@ import { sha256Digest } from '@sage/agent-contracts';
 import type { AgentTaskSpecStorePort, ScheduleOccurrence } from '@sage/platform-ports';
 import { assemblePackageInput, type PackageInputSnapshot } from './package-input.js';
 import type { AdmissionAuditOutboxPortV1, AdmissionIdempotencyStoreV1 } from './index.js';
-import { admitPackageRun, packageRunIdempotencyKey, packageRunInputDigest, type PackageRunDataSourceDeclaration, type PackageRunManifestSummary } from './release-run.js';
+import {
+  admitPackageRun,
+  DEFAULT_PACKAGE_MAX_TOKENS,
+  MAX_PACKAGE_MAX_TOKENS,
+  packageRunIdempotencyKey,
+  packageRunInputDigest,
+  type PackageRunDataSourceDeclaration,
+  type PackageRunManifestSummary,
+} from './release-run.js';
 
 export class PackageSnapshotError extends Error {
   constructor(message: string) { super(message); this.name = 'PackageSnapshotError'; }
@@ -99,6 +107,12 @@ export interface ScheduleTriggerAdmissionInput {
       readonly triggerSource?: 'manual' | 'schedule'; readonly scheduleId?: string;
     };
   }) => Promise<void>;
+  readonly executionPolicyOverride?: {
+    readonly maxTurns?: number;
+    readonly maxToolCalls?: number;
+    readonly maxTokens?: number;
+    readonly timeoutMs?: number;
+  };
   readonly startRun: (input: { readonly taskId: string; readonly inputRef: string; readonly slice?: { readonly maxTurns: number; readonly maxToolCalls: number; readonly maxTokens: number; readonly timeoutMs: number } }) => Promise<void>;
   readonly now: Date;
 }
@@ -126,15 +140,24 @@ const RUNTIME_TOOL_CAPABILITY_REFS = new Set<string>([
   'capability://ssh-readonly-inspect/v1',
 ]);
 
-/** 包运行 slice 预算来自 manifest budgets；缺省回退 controller 默认（与 runs-api 同一钳制）。 */
-export const scheduleSliceLimits = (budgets?: PackageRunManifestSummary['budgets'], capabilityRefs?: readonly string[]) => {
+/** 包运行 slice 预算来自 manifest budgets 与运行环境 executionPolicy 覆盖（与 runs-api 同一钳制）。 */
+export const scheduleSliceLimits = (
+  budgets?: PackageRunManifestSummary['budgets'],
+  capabilityRefs?: readonly string[],
+  policy?: { readonly maxTurns?: number; readonly maxToolCalls?: number; readonly maxTokens?: number; readonly timeoutMs?: number }
+) => {
   const hasRuntimeCapability = (capabilityRefs ?? []).some((ref) => RUNTIME_TOOL_CAPABILITY_REFS.has(ref));
-  if (budgets === undefined && !hasRuntimeCapability) return undefined;
+  const hasPolicyLimits = policy !== undefined && (policy.maxTurns !== undefined || policy.maxToolCalls !== undefined || policy.maxTokens !== undefined || policy.timeoutMs !== undefined);
+  if (budgets === undefined && !hasRuntimeCapability && !hasPolicyLimits) return undefined;
+  const baseTurns = budgets?.maxTurns !== undefined ? Math.min(budgets.maxTurns, 24) : (hasRuntimeCapability ? 12 : (hasPolicyLimits ? 8 : 1));
+  const baseToolCalls = budgets?.maxToolCalls ?? (hasRuntimeCapability ? 32 : (hasPolicyLimits ? 16 : 4));
+  const baseTokens = budgets?.maxTokens ?? DEFAULT_PACKAGE_MAX_TOKENS;
+  const baseTimeoutMs = budgets?.maxDurationMs ?? (hasPolicyLimits ? 60_000 : 10_000);
   return {
-    maxTurns: budgets?.maxTurns !== undefined ? Math.min(budgets.maxTurns, 24) : (hasRuntimeCapability ? 12 : 1),
-    maxToolCalls: Math.min(budgets?.maxToolCalls ?? (hasRuntimeCapability ? 32 : 4), 64),
-    maxTokens: Math.min(budgets?.maxTokens ?? 8_000, 200_000),
-    timeoutMs: Math.min(budgets?.maxDurationMs ?? 10_000, SLICE_TIMEOUT_CAP_MS)
+    maxTurns: Math.min(policy?.maxTurns ?? baseTurns, 24),
+    maxToolCalls: Math.min(policy?.maxToolCalls ?? baseToolCalls, 64),
+    maxTokens: Math.min(policy?.maxTokens ?? baseTokens, MAX_PACKAGE_MAX_TOKENS),
+    timeoutMs: Math.min(policy?.timeoutMs ?? baseTimeoutMs, SLICE_TIMEOUT_CAP_MS)
   };
 };
 
@@ -242,7 +265,7 @@ export async function admitScheduleTrigger(input: ScheduleTriggerAdmissionInput)
         scheduleId: input.occurrence.scheduleId,
       }
     });
-    const slice = scheduleSliceLimits(manifest.budgets, manifest.capabilityRefs);
+    const slice = scheduleSliceLimits(manifest.budgets, manifest.capabilityRefs, input.executionPolicyOverride);
     await input.startRun({ taskId, inputRef, ...(slice === undefined ? {} : { slice }) });
   }
   const spec = admitted.spec;
