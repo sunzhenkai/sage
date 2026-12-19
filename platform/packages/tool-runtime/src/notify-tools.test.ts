@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { SecretScrubber } from './secret-scrubber.js';
-import { buildChannelRequest, createNotifySendTool, sendNotification } from './notify-tools.js';
+import {
+  buildChannelRequest,
+  createNotifySendTool,
+  deriveNotificationGroupKey,
+  deriveNotificationTags,
+  formatChannelTestNotification,
+  formatLifecycleNotification,
+  resolveSageInstanceIdentity,
+  sendNotification,
+} from './notify-tools.js';
 
 describe('notify-tools', () => {
   it('builds requests for webhook, hela, feishu (with sign), and dingtalk (with sign)', () => {
@@ -92,5 +101,124 @@ describe('notify-tools', () => {
     expect(second.isError).toBe(true);
     expect(JSON.parse(second.content).errorCode).toBe('NOTIFY_RATE_LIMITED');
     expect(statuses).toEqual(['sent', 'rate_limited']);
+  });
+
+  it('formats lifecycle notifications with instance, app, progress, and console link across channels', () => {
+    const msg = formatLifecycleNotification({
+      event: 'timeout',
+      severity: 'warning',
+      taskId: 'pkg-123',
+      context: {
+        instanceName: 'lnv',
+        publicUrl: 'http://sage.lan/',
+        appId: 'public-host-guard',
+        releaseVersion: '2.2.2',
+        triggerSource: 'manual',
+        modelId: 'glm-5.3-flash',
+        durationMs: 298_000,
+        timeoutMs: 300_000,
+        toolCallsCompleted: 29,
+        agentNotifySentCount: 1,
+      },
+      errorCode: 'ACTIVITY_CANCELLED_OR_TIMED_OUT',
+      detail: 'TASK_SLICE_CANCELLED',
+    });
+
+    expect(msg.title).toBe('[Sage · lnv] 任务超时/取消：public-host-guard@2.2.2');
+    expect(msg.message).toContain('Sage (lnv)');
+    expect(msg.message).toContain('public-host-guard@2.2.2');
+    expect(msg.message).toContain('glm-5.3-flash');
+    expect(msg.message).toContain('298.0s');
+    expect(msg.message).toContain('300.0s');
+    expect(msg.message).toContain('29');
+    expect(msg.message).toContain('notify_send');
+    expect(msg.message).toContain('http://sage.lan/tasks/pkg-123');
+
+    const hela = buildChannelRequest(
+      { id: 'hela-ops', name: 'Hela Ops', kind: 'hela', config: { baseUrl: 'http://hela.lan' } },
+      msg
+    );
+    const helaBody = JSON.parse(hela.body);
+    expect(helaBody).toMatchObject({
+      title: '[Sage · lnv] 任务超时/取消：public-host-guard@2.2.2',
+      format: 'markdown',
+      level: 'warning',
+      groupKey: 'sage:lnv:public-host-guard:lifecycle',
+      tags: ['sage', 'lnv', 'public-host-guard', 'timeout'],
+    });
+    expect(helaBody.content).not.toContain('来源：');
+
+    const okMsg = formatLifecycleNotification({
+      event: 'succeeded',
+      severity: 'info',
+      taskId: 'pkg-sched-guard-1',
+      context: {
+        instanceName: 'lnv',
+        publicUrl: 'http://sage.lan',
+        appId: 'public-host-guard',
+        releaseVersion: '2.2.3',
+        triggerSource: 'schedule',
+        scheduleId: 'public-host-guard-hourly',
+        durationMs: 42_500,
+      },
+      detail: 'Slice 1 执行完成',
+    });
+    const helaOk = JSON.parse(
+      buildChannelRequest({ id: 'hela-ops', name: 'Hela Ops', kind: 'hela', config: { baseUrl: 'http://hela.lan' } }, okMsg).body
+    );
+    expect(helaOk.level).toBe('success');
+    expect(helaOk.content).toContain('schedule:public-host-guard-hourly');
+
+    const webhook = JSON.parse(
+      buildChannelRequest({ id: 'wh', name: 'WH', kind: 'webhook', config: { url: 'https://hooks.example.invalid/wh' } }, msg).body
+    );
+    expect(webhook.groupKey).toBe('sage:lnv:public-host-guard:lifecycle');
+    expect(webhook.context.taskUrl).toBe('http://sage.lan/tasks/pkg-123');
+  });
+
+  it('appends automatic source footer and metadata for agent notify_send alerts and test notifications', async () => {
+    let capturedBody = '';
+    const tool = createNotifySendTool({
+      channels: [{ id: 'hela-ops', name: 'Hela Ops', kind: 'hela', config: { baseUrl: 'http://hela.lan' } }],
+      maxAlerts: 2,
+      urlPolicy: { deploymentMode: 'local', localAllowlist: '*.lan' },
+      taskId: 'pkg-abc',
+      context: {
+        instanceName: 'lnv',
+        publicUrl: 'http://sage.lan',
+        appId: 'public-host-guard',
+        releaseVersion: '2.2.3',
+        triggerSource: 'schedule',
+        scheduleId: 'public-host-guard-hourly',
+      },
+      sendImpl: async (ch, m) => {
+        capturedBody = buildChannelRequest(ch, m).body;
+        return { ok: true, status: 'sent', httpStatus: 201, payloadPreview: 'ok' };
+      },
+    });
+
+    const res = await tool.execute({ severity: 'info', title: '公网安全巡检', message: '一切正常' }, new AbortController().signal);
+    expect(res.isError).toBe(false);
+    const parsed = JSON.parse(capturedBody);
+    expect(parsed.title).toBe('公网安全巡检');
+    expect(parsed.content).toContain('一切正常');
+    expect(parsed.content).toContain('> 来源：Sage (lnv) · public-host-guard@2.2.3 (schedule:public-host-guard-hourly) · `pkg-abc` · [查看任务](http://sage.lan/tasks/pkg-abc)');
+    expect(parsed.groupKey).toBe('sage:lnv:public-host-guard:agent');
+    expect(parsed.tags).toEqual(['sage', 'lnv', 'public-host-guard', 'agent_alert']);
+
+    const testMsg = formatChannelTestNotification({
+      channelId: 'hela-ops',
+      channelName: 'Hela Ops',
+      channelKind: 'hela',
+      instanceName: 'lnv',
+      publicUrl: 'http://sage.lan',
+    });
+    expect(testMsg.title).toBe('[Sage · lnv] 渠道测试：Hela Ops');
+    expect(deriveNotificationGroupKey(testMsg.context)).toBe('sage:lnv:hela-ops:test');
+    expect(deriveNotificationTags({ instanceName: ' lnv ', tags: ['#ops', '__untagged__', 'a,b'] })).toEqual(['sage', 'lnv', 'ops', 'a-b']);
+    expect(resolveSageInstanceIdentity({ SAGE_INSTANCE_NAME: 'msa', SAGE_PUBLIC_URL: 'http://sage.work.lan/' })).toEqual({
+      instanceName: 'msa',
+      publicUrl: 'http://sage.work.lan',
+    });
   });
 });

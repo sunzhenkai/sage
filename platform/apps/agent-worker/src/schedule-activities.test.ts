@@ -213,7 +213,13 @@ describe('schedule dispatcher activities', () => {
     });
     const result = await activities.dispatchScheduleOccurrence(dispatchInput('cap-1'));
     expect(result.outcome).toBe('SUCCEEDED');
-    expect(recordedContracts[0]).toMatchObject({ capabilityRefs: ['capability://net-probe-readonly/v1'] });
+    expect(recordedContracts[0]).toMatchObject({
+      capabilityRefs: ['capability://net-probe-readonly/v1'],
+      appId: 'finance-briefing',
+      releaseVersion: '2.0.0',
+      triggerSource: 'schedule',
+      scheduleId: 'daily-brief',
+    });
     expect(recordedSlices[0]).toEqual({ maxTurns: 12, maxToolCalls: 40, maxTokens: 60_000, timeoutMs: 240_000 });
   });
 });

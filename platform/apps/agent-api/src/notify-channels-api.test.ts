@@ -68,16 +68,20 @@ describe('notify-channels-api', () => {
     };
 
     let capturedApiKey: unknown;
+    let capturedMsg: { title?: string; message?: string; context?: Record<string, unknown> } | undefined;
     const app = Fastify();
     registerNotifyChannelsRoutes(app, {
       tenantId: 'tenant-local',
       store: makeMemoryNotifyStore(),
       vaultSecrets: vaultStore,
       secretBackend: backend,
+      instanceName: 'lnv',
+      publicUrl: 'http://sage.lan',
       authenticator: { authenticateRequest: () => ({ principalId: 'u-1', tenantId: 'tenant-local' }) },
       now: () => new Date('2026-12-05T00:00:00Z'),
-      sendImpl: async (channel) => {
+      sendImpl: async (channel, msg) => {
         capturedApiKey = channel.config['apiKey'];
+        capturedMsg = { title: msg.title, message: msg.message, ...(msg.context ? { context: msg.context as Record<string, unknown> } : {}) };
         return { ok: true, status: 'sent', httpStatus: 200, payloadPreview: 'ok' };
       },
     });
@@ -113,11 +117,23 @@ describe('notify-channels-api', () => {
     });
     expect(tested.statusCode).toBe(200);
     expect(capturedApiKey).toBe('hela-secret-token-6677');
+    expect(capturedMsg?.title).toBe('Hello');
+    expect(capturedMsg?.message).toContain('Sage (lnv)');
+    expect(capturedMsg?.message).toContain('http://sage.lan');
+    expect(capturedMsg?.context).toMatchObject({ instanceName: 'lnv', channelId: 'hela-ops', triggerKind: 'test' });
     expect(tested.body).not.toContain('hela-secret-token-6677');
     expect(tested.json().delivery.status).toBe('sent');
 
+    const defaultTested = await app.inject({
+      method: 'POST',
+      url: '/v1/notify-channels/hela-ops/test',
+      payload: {},
+    });
+    expect(defaultTested.statusCode).toBe(200);
+    expect(capturedMsg?.title).toBe('[Sage · lnv] 渠道测试：Hela Ops');
+
     const deliveries = await app.inject({ method: 'GET', url: '/v1/notify-deliveries' });
     expect(deliveries.statusCode).toBe(200);
-    expect(deliveries.json().items).toHaveLength(1);
+    expect(deliveries.json().items).toHaveLength(2);
   });
 });

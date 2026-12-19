@@ -39,7 +39,7 @@ import {
   type TaskPackageInputRecord, type StandaloneTaskInputStore, type VaultSecretStore, type ResolvedRuntimeEnvSnapshot,
   type RuntimeSkillStore, type RuntimeSkillRecord, validateSkillAssetPath,
   type McpServerStore, resolveVaultTemplates, RuntimeEnvValidationError,
-  type NotificationStore, type NotificationSeverity, type RuntimeNotifyLifecycleEvent
+  type NotificationStore, type RuntimeNotifyLifecycleEvent
 } from '@sage/task-domain';
 import {
   LOCAL_EGRESS_ALLOWLIST_ENV,
@@ -49,9 +49,13 @@ import {
   createSkillReadTool,
   formatAcpMcpServerEntry,
   formatAcpSkillCatalogPrompt,
+  formatLifecycleNotification,
   formatSkillCatalogPrompt,
+  resolveSageInstanceIdentity,
   sendNotification,
   type NotificationAdapterChannel,
+  type NotificationContext,
+  type NotificationMessage,
   type OutboundDeploymentMode,
   type OutboundMcpServerConfig,
   type RuntimeToolBinding,
@@ -129,6 +133,8 @@ export interface AgentTaskActivityOptions {
   readonly sendNotificationImpl?: typeof sendNotification;
   readonly deploymentMode?: OutboundDeploymentMode;
   readonly localAllowlist?: string;
+  readonly instanceName?: string;
+  readonly publicUrl?: string;
   readonly leaseMs?: number;
   /** 租约与执行 watchdog 相对 timeoutMs 的宽限毫秒数，防止卡死后无限续租。 */
   readonly leaseHardGraceMs?: number;
@@ -354,8 +360,35 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
       const scrubber = new SecretScrubber();
       const mcpClosers: Array<() => Promise<void>> = [];
       const resolvedNotifyChannels: NotificationAdapterChannel[] = [];
+      let toolCallsCompleted = 0;
+      let agentNotifySentCount = 0;
+      const defaultIdentity = resolveSageInstanceIdentity();
+      const instanceName = options.instanceName?.trim() || defaultIdentity.instanceName;
+      const publicUrl = options.publicUrl?.trim().replace(/\/+$/, '') || defaultIdentity.publicUrl;
+      const packageContract = packageRecord?.runContract;
+      const baseNotifyContext: Omit<NotificationContext, 'triggerKind' | 'event'> = {
+        serviceName: 'Sage',
+        instanceName,
+        ...(publicUrl === undefined ? {} : { publicUrl }),
+        taskId: input.taskId,
+        ...(isPackageInput
+          ? {
+              ...(packageContract?.appId ? { appId: packageContract.appId } : {}),
+              ...(packageContract?.appName ? { appName: packageContract.appName } : {}),
+              ...(packageContract?.releaseVersion ? { releaseVersion: packageContract.releaseVersion } : {}),
+              triggerSource: packageContract?.triggerSource ?? (input.taskId.startsWith('pkg-sched-') ? 'schedule' : 'manual'),
+              ...(packageContract?.scheduleId ? { scheduleId: packageContract.scheduleId } : {}),
+            }
+          : isStandaloneInput
+            ? {
+                ...(standaloneRecord?.title ? { taskTitle: standaloneRecord.title } : {}),
+                triggerSource: 'standalone' as const,
+              }
+            : { triggerSource: 'chat' as const }),
+        ...(resolvedConnection?.modelId ? { modelId: resolvedConnection.modelId } : {}),
+      };
       let terminalNotifyEvent:
-        | { readonly event: RuntimeNotifyLifecycleEvent; readonly severity: NotificationSeverity; readonly title: string; readonly message: string }
+        | { readonly event: RuntimeNotifyLifecycleEvent; readonly message: NotificationMessage }
         | undefined;
       const rawNotifyAllowlist = options.localAllowlist ?? process.env[LOCAL_EGRESS_ALLOWLIST_ENV];
       const notifyUrlPolicy = {
@@ -542,8 +575,10 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
                 urlPolicy: notifyUrlPolicy,
                 scrubber,
                 taskId: input.taskId,
+                context: baseNotifyContext,
                 ...(options.sendNotificationImpl ? { sendImpl: options.sendNotificationImpl } : {}),
                 onDelivery: async (rec) => {
+                  if (rec.status === 'sent') agentNotifySentCount += 1;
                   await options.notifications?.appendNotificationDelivery(input.tenantId, {
                     id: `dlv_${randomUUID()}`,
                     channelId: rec.channelId,
@@ -633,10 +668,13 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
                 : (cause instanceof Error ? cause.message : 'Output contract violation');
             }
           };
-        const scrubbedProgress = liveRunLog === undefined ? undefined : (progressEvent: Parameters<LiveProviderProgressObserver>[0]) =>
-          liveRunLog!.recordProgress(scrubber.scrubUnknown(progressEvent)).catch((cause) => {
+        const scrubbedProgress = (progressEvent: Parameters<LiveProviderProgressObserver>[0]) => {
+          if (progressEvent.kind === 'tool.completed') toolCallsCompleted += 1;
+          if (liveRunLog === undefined) return;
+          void liveRunLog.recordProgress(scrubber.scrubUnknown(progressEvent)).catch((cause) => {
             process.stderr.write(`live slice run-log progress failed for ${input.taskId}: ${cause instanceof Error ? cause.message : 'unknown'}\n`);
           });
+        };
         const sliceClient = await resolveConnectionLiveClient(
           options.providerConnections, options.secretBackend, options.liveClientFactory,
           input.tenantId, resolvedConnection?.connectionId, isPackageInput || isStandaloneInput ? 'package' : 'chat',
@@ -871,11 +909,24 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
         heartbeat({ phase: 'committed', sliceNumber: input.sliceNumber });
         await options.afterCommit?.(result);
         if (result.done) {
+          const totalToolCalls = Math.max(toolCallsCompleted, outcome.usage.toolCalls);
           terminalNotifyEvent = {
             event: 'succeeded',
-            severity: 'info',
-            title: `Task succeeded: ${input.taskId}`,
-            message: `Slice ${input.sliceNumber} committed successfully.`,
+            message: formatLifecycleNotification({
+              event: 'succeeded',
+              severity: 'info',
+              taskId: input.taskId,
+              context: {
+                ...baseNotifyContext,
+                durationMs: now().getTime() - sliceStartedAt,
+                timeoutMs: input.limits.timeoutMs,
+                ...(totalToolCalls > 0 ? { toolCallsCompleted: totalToolCalls } : {}),
+                ...(agentNotifySentCount > 0 ? { agentNotifySentCount } : {}),
+              },
+              detail: businessFiles.length > 0
+                ? `Slice ${input.sliceNumber} 执行完成，产出文件：${businessFiles.join(', ')}`
+                : `Slice ${input.sliceNumber} 执行完成`,
+            }),
           };
         }
         return result;
@@ -920,9 +971,20 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
           settledInLedger = true;
           terminalNotifyEvent = {
             event: 'timeout',
-            severity: 'warning',
-            title: `Task timed out or cancelled: ${input.taskId}`,
-            message: cause instanceof Error ? cause.message.slice(0, 300) : 'Task cancelled or timed out',
+            message: formatLifecycleNotification({
+              event: 'timeout',
+              severity: 'warning',
+              taskId: input.taskId,
+              context: {
+                ...baseNotifyContext,
+                durationMs: now().getTime() - sliceStartedAt,
+                timeoutMs: input.limits.timeoutMs,
+                ...(toolCallsCompleted > 0 ? { toolCallsCompleted } : {}),
+                ...(agentNotifySentCount > 0 ? { agentNotifySentCount } : {}),
+              },
+              errorCode: 'ACTIVITY_CANCELLED_OR_TIMED_OUT',
+              detail: scrubber.scrub(cause instanceof Error ? cause.message : 'Task cancelled or timed out').slice(0, 300),
+            }),
           };
           throw cause instanceof CancelledFailure ? cause : new CancelledFailure('TASK_SLICE_CANCELLED');
         }
@@ -954,9 +1016,20 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
           settledInLedger = true;
           terminalNotifyEvent = {
             event: 'effect_unknown',
-            severity: 'warning',
-            title: `Task effect unknown: ${input.taskId}`,
-            message: result.detail ?? 'Agent Slice ended without a known committed outcome',
+            message: formatLifecycleNotification({
+              event: 'effect_unknown',
+              severity: 'warning',
+              taskId: input.taskId,
+              context: {
+                ...baseNotifyContext,
+                durationMs: now().getTime() - sliceStartedAt,
+                timeoutMs: input.limits.timeoutMs,
+                ...(toolCallsCompleted > 0 ? { toolCallsCompleted } : {}),
+                ...(agentNotifySentCount > 0 ? { agentNotifySentCount } : {}),
+              },
+              errorCode: 'EFFECT_UNKNOWN',
+              detail: scrubber.scrub(result.detail ?? 'Agent Slice ended without a known committed outcome').slice(0, 300),
+            }),
           };
           return result;
         }
@@ -968,11 +1041,23 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
         await options.store.markSliceFailed(idempotencyKey, ownerToken, failed,
           projectionOf(input, failed, 'failed', input.sliceNumber - 1, now().toISOString(), classified.failureCode, classified.detail));
         settledInLedger = true;
+        const totalFailedToolCalls = Math.max(toolCallsCompleted, livePackageLogDetail?.toolCalls ?? 0);
         terminalNotifyEvent = {
           event: 'failed',
-          severity: 'critical',
-          title: `Task failed: ${input.taskId}`,
-          message: `${classified.failureCode}: ${detail}`.slice(0, 300),
+          message: formatLifecycleNotification({
+            event: 'failed',
+            severity: 'critical',
+            taskId: input.taskId,
+            context: {
+              ...baseNotifyContext,
+              durationMs: now().getTime() - sliceStartedAt,
+              timeoutMs: input.limits.timeoutMs,
+              ...(totalFailedToolCalls > 0 ? { toolCallsCompleted: totalFailedToolCalls } : {}),
+              ...(agentNotifySentCount > 0 ? { agentNotifySentCount } : {}),
+            },
+            errorCode: classified.failureCode,
+            detail: scrubber.scrub(detail).slice(0, 300),
+          }),
         };
         if (isPackageInput && packageRecord !== undefined && options.outputStore !== undefined) {
           // 失败也产出可校验运行结果（最小形态）；写入失败只记日志，不改变失败语义。
@@ -1017,15 +1102,16 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
           runtimeSnapshot.notify.onEvents.includes(terminalNotifyEvent.event)
         ) {
           const sender = options.sendNotificationImpl ?? sendNotification;
+          const notifyMsg = terminalNotifyEvent.message;
           for (const ch of resolvedNotifyChannels) {
             try {
               const res = await sender(
                 ch,
                 {
-                  severity: terminalNotifyEvent.severity,
-                  title: terminalNotifyEvent.title,
-                  message: terminalNotifyEvent.message,
-                  taskId: input.taskId,
+                  ...notifyMsg,
+                  ...(notifyMsg.context === undefined
+                    ? {}
+                    : { context: { ...notifyMsg.context, channelId: ch.id, channelName: ch.name } }),
                 },
                 { urlPolicy: notifyUrlPolicy, scrubber }
               );
@@ -1034,7 +1120,7 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
                 channelId: ch.id,
                 taskId: input.taskId,
                 triggerKind: 'lifecycle',
-                severity: terminalNotifyEvent.severity,
+                severity: notifyMsg.severity,
                 status: res.status,
                 ...(res.httpStatus === undefined ? {} : { httpStatus: res.httpStatus }),
                 ...(res.errorMessage === undefined ? {} : { errorMessage: res.errorMessage }),
@@ -1047,10 +1133,10 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
                 channelId: ch.id,
                 taskId: input.taskId,
                 triggerKind: 'lifecycle',
-                severity: terminalNotifyEvent.severity,
+                severity: notifyMsg.severity,
                 status: 'failed',
                 errorMessage: scrubber.scrub(notifyErr instanceof Error ? notifyErr.message : 'Notification dispatch failed'),
-                payloadPreview: scrubber.scrub(terminalNotifyEvent.title),
+                payloadPreview: scrubber.scrub(notifyMsg.title),
                 createdAt: now().toISOString(),
               }).catch(() => undefined);
             }

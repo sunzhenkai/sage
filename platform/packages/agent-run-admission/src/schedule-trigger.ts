@@ -92,7 +92,12 @@ export interface ScheduleTriggerAdmissionInput {
   readonly writePackageInput: (record: {
     readonly tenantId: string; readonly taskId: string; readonly releaseId: string; readonly releaseDigest: string;
     readonly assembledInput: string; readonly assetDigests: Readonly<Record<string, string>>; readonly createdAt: string;
-    readonly runContract?: { readonly task?: string; readonly schema?: string; readonly files?: readonly string[]; readonly capabilityRefs?: readonly string[]; readonly modelRoute?: PackageRunManifestSummary['modelRoute'] };
+    readonly runContract?: {
+      readonly task?: string; readonly schema?: string; readonly files?: readonly string[]; readonly capabilityRefs?: readonly string[];
+      readonly modelRoute?: PackageRunManifestSummary['modelRoute'];
+      readonly appId?: string; readonly appName?: string; readonly releaseVersion?: string;
+      readonly triggerSource?: 'manual' | 'schedule'; readonly scheduleId?: string;
+    };
   }) => Promise<void>;
   readonly startRun: (input: { readonly taskId: string; readonly inputRef: string; readonly slice?: { readonly maxTurns: number; readonly maxToolCalls: number; readonly maxTokens: number; readonly timeoutMs: number } }) => Promise<void>;
   readonly now: Date;
@@ -225,15 +230,17 @@ export async function admitScheduleTrigger(input: ScheduleTriggerAdmissionInput)
       tenantId: input.tenantId, taskId,
       releaseId: input.release.releaseId, releaseDigest: input.release.releaseDigest,
       assembledInput: assembled.text, assetDigests: assembled.assetDigests, createdAt: input.now.toISOString(),
-      ...(selectedTask === undefined && declaredSchemaAsset === undefined && declaredFiles.length === 0 && declaredCapabilities.length === 0 && manifestRoute === undefined ? {} : {
-        runContract: {
-          task: selectedTask.name,
-          ...(declaredSchemaAsset === undefined ? {} : { schema: declaredSchemaAsset.content }),
-          ...(declaredFiles.length === 0 ? {} : { files: [...declaredFiles] }),
-          ...(declaredCapabilities.length === 0 ? {} : { capabilityRefs: [...declaredCapabilities] }),
-          ...(manifestRoute === undefined ? {} : { modelRoute: manifestRoute })
-        }
-      })
+      runContract: {
+        task: selectedTask.name,
+        ...(declaredSchemaAsset === undefined ? {} : { schema: declaredSchemaAsset.content }),
+        ...(declaredFiles.length === 0 ? {} : { files: [...declaredFiles] }),
+        ...(declaredCapabilities.length === 0 ? {} : { capabilityRefs: [...declaredCapabilities] }),
+        ...(manifestRoute === undefined ? {} : { modelRoute: manifestRoute }),
+        appId: input.release.packageId,
+        releaseVersion: input.release.packageVersion,
+        triggerSource: 'schedule',
+        scheduleId: input.occurrence.scheduleId,
+      }
     });
     const slice = scheduleSliceLimits(manifest.budgets, manifest.capabilityRefs);
     await input.startRun({ taskId, inputRef, ...(slice === undefined ? {} : { slice }) });

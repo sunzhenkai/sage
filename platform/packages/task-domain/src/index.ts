@@ -293,6 +293,11 @@ export interface PackageRunContract {
   readonly files?: readonly string[];
   readonly capabilityRefs?: readonly string[];
   readonly modelRoute?: { readonly provider: string; readonly model: string; readonly fallbacks?: readonly string[] };
+  readonly appId?: string;
+  readonly appName?: string;
+  readonly releaseVersion?: string;
+  readonly triggerSource?: 'manual' | 'schedule';
+  readonly scheduleId?: string;
 }
 
 export interface TaskPackageInputRecord {

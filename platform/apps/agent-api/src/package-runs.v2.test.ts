@@ -335,6 +335,11 @@ describe('package runs v2 admission', () => {
     });
     expect(response.statusCode).toBe(202);
     expect(storedInputs[0]?.runContract?.capabilityRefs).toEqual(['capability://net-probe-readonly/v1']);
+    expect(storedInputs[0]?.runContract).toMatchObject({
+      appId: 'demo-assistant',
+      releaseVersion: '1.0.0',
+      triggerSource: 'manual',
+    });
     expect(createdSlices[0]).toEqual({ maxTurns: 10, maxToolCalls: 25, maxTokens: 50_000, timeoutMs: 120_000 });
   });
 });

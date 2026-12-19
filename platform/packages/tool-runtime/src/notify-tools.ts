@@ -1,12 +1,42 @@
 import { createHmac } from 'node:crypto';
+import { hostname } from 'node:os';
 import type { RuntimeToolBinding, RuntimeToolExecutionResult } from './net-probe.js';
 import type { SecretScrubber } from './secret-scrubber.js';
 import { authorizeOutboundTarget, type OutboundUrlPolicyOptions } from './ssrf-policy.js';
 
 export const RUNTIME_NOTIFY_CAPABILITY_REF = 'capability://runtime-notify/v1' as const;
+export const INSTANCE_NAME_ENV = 'SAGE_INSTANCE_NAME' as const;
+export const PUBLIC_URL_ENV = 'SAGE_PUBLIC_URL' as const;
 
 export type NotifyAdapterKind = 'webhook' | 'hela' | 'feishu' | 'dingtalk';
 export type NotifySeverityLevel = 'info' | 'warning' | 'critical';
+export type NotificationTriggerKind = 'lifecycle' | 'agent_alert' | 'test';
+export type NotificationLifecycleEvent = 'succeeded' | 'failed' | 'timeout' | 'effect_unknown';
+export type NotificationTriggerSource = 'manual' | 'schedule' | 'standalone' | 'chat';
+
+export interface NotificationContext {
+  readonly serviceName?: string;
+  readonly instanceName?: string;
+  readonly publicUrl?: string;
+  readonly taskId?: string;
+  readonly appId?: string;
+  readonly appName?: string;
+  readonly releaseVersion?: string;
+  readonly taskTitle?: string;
+  readonly triggerSource?: NotificationTriggerSource;
+  readonly scheduleId?: string;
+  readonly triggerKind?: NotificationTriggerKind;
+  readonly event?: NotificationLifecycleEvent;
+  readonly modelId?: string;
+  readonly durationMs?: number;
+  readonly timeoutMs?: number;
+  readonly toolCallsCompleted?: number;
+  readonly agentNotifySentCount?: number;
+  readonly channelId?: string;
+  readonly channelName?: string;
+  readonly groupKey?: string;
+  readonly tags?: readonly string[];
+}
 
 export interface NotificationAdapterChannel {
   readonly id: string;
@@ -21,6 +51,7 @@ export interface NotificationMessage {
   readonly message: string;
   readonly taskId?: string;
   readonly metadata?: Readonly<Record<string, unknown>>;
+  readonly context?: NotificationContext;
 }
 
 export interface BuiltNotificationRequest {
@@ -52,12 +83,240 @@ function asHeaders(v: unknown): Record<string, string> {
   return out;
 }
 
+export function resolveSageInstanceIdentity(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  fallbackHostname?: string
+): { readonly instanceName: string; readonly publicUrl?: string } {
+  const configuredName = asString(env[INSTANCE_NAME_ENV]);
+  const fallback = asString(fallbackHostname) ?? asString(hostname()) ?? 'local';
+  const publicUrl = asString(env[PUBLIC_URL_ENV])?.replace(/\/+$/, '');
+  return {
+    instanceName: configuredName ?? fallback,
+    ...(publicUrl === undefined ? {} : { publicUrl }),
+  };
+}
+
+export function buildTaskUrl(publicUrl: string | undefined, taskId: string | undefined): string | undefined {
+  const base = asString(publicUrl)?.replace(/\/+$/, '');
+  const id = asString(taskId);
+  if (!base || !id) return undefined;
+  return `${base}/tasks/${encodeURIComponent(id)}`;
+}
+
+function normalizeHelaTag(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.trim().replace(/^#+/, '').replace(/[,\r\n\s]+/g, '-').slice(0, 32);
+  if (!cleaned || cleaned === '__untagged__') return undefined;
+  return cleaned;
+}
+
+export function deriveNotificationTags(context?: NotificationContext): string[] {
+  if (!context) return [];
+  const raw: Array<string | undefined> = [
+    (context.serviceName ?? 'sage').toLowerCase(),
+    context.instanceName,
+    context.appId ?? context.appName,
+    context.event ?? context.triggerKind,
+    ...(context.tags ?? []),
+  ];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const tag = normalizeHelaTag(item);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+export function deriveNotificationGroupKey(context?: NotificationContext): string | undefined {
+  if (!context) return undefined;
+  const explicit = asString(context.groupKey);
+  if (explicit) return explicit.replace(/[\r\n]+/g, ' ').slice(0, 128);
+  const instance = asString(context.instanceName) ?? 'default';
+  const subject =
+    asString(context.appId) ??
+    asString(context.appName) ??
+    asString(context.scheduleId) ??
+    asString(context.channelId) ??
+    (context.triggerSource === 'standalone' ? 'standalone' : undefined) ??
+    asString(context.taskId) ??
+    'general';
+  const kind = context.triggerKind === 'agent_alert' ? 'agent' : (context.triggerKind ?? 'lifecycle');
+  return `sage:${instance}:${subject}:${kind}`.replace(/\s+/g, '-').slice(0, 128);
+}
+
+function formatDurationMs(durationMs: number): string {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return '0s';
+  if (durationMs < 1_000) return `${Math.round(durationMs)}ms`;
+  return `${(durationMs / 1_000).toFixed(1)}s`;
+}
+
+function formatTriggerLabel(context: NotificationContext): string {
+  if (context.triggerSource === 'schedule') {
+    return context.scheduleId ? `定时 (\`schedule:${context.scheduleId}\`)` : '定时 (`schedule`)';
+  }
+  if (context.triggerSource === 'manual') return '手动 (`manual`)';
+  if (context.triggerSource === 'standalone') return '独立任务 (`standalone`)';
+  if (context.triggerSource === 'chat') return '对话任务 (`chat`)';
+  return '运行任务';
+}
+
+function formatSubjectLabel(context: NotificationContext, fallbackTaskId?: string): string {
+  const app = asString(context.appName) ?? asString(context.appId);
+  if (app) return context.releaseVersion ? `${app}@${context.releaseVersion}` : app;
+  const title = asString(context.taskTitle);
+  if (title) return title;
+  return asString(context.taskId) ?? asString(fallbackTaskId) ?? 'unknown-task';
+}
+
+function formatSourceFooter(
+  context: NotificationContext,
+  taskId: string | undefined,
+  format: 'markdown' | 'text'
+): string | undefined {
+  const service = asString(context.serviceName) ?? 'Sage';
+  const instance = asString(context.instanceName);
+  const effectiveTaskId = asString(context.taskId) ?? asString(taskId);
+  const taskUrl = buildTaskUrl(context.publicUrl, effectiveTaskId);
+  const app = asString(context.appName) ?? asString(context.appId);
+  const subject = app
+    ? (context.releaseVersion ? `${app}@${context.releaseVersion}` : app)
+    : asString(context.taskTitle);
+  const triggerSuffix =
+    context.triggerSource === 'schedule'
+      ? (context.scheduleId ? ` (schedule:${context.scheduleId})` : ' (schedule)')
+      : context.triggerSource
+        ? ` (${context.triggerSource})`
+        : '';
+
+  const parts: string[] = [instance ? `${service} (${instance})` : service];
+  if (subject) parts.push(`${subject}${triggerSuffix}`);
+  else if (triggerSuffix) parts.push(triggerSuffix.trim());
+  if (effectiveTaskId) parts.push(format === 'markdown' ? `\`${effectiveTaskId}\`` : effectiveTaskId);
+  if (taskUrl) parts.push(format === 'markdown' ? `[查看任务](${taskUrl})` : taskUrl);
+  if (parts.length === 0) return undefined;
+  return format === 'markdown'
+    ? `\n\n---\n> 来源：${parts.join(' · ')}`
+    : `\n\n---\n来源：${parts.join(' · ')}`;
+}
+
+const LIFECYCLE_EVENT_LABELS: Record<NotificationLifecycleEvent, string> = {
+  succeeded: '任务完成',
+  failed: '任务失败',
+  timeout: '任务超时/取消',
+  effect_unknown: '任务状态未明',
+};
+
+export function formatLifecycleNotification(input: {
+  readonly event: NotificationLifecycleEvent;
+  readonly severity: NotifySeverityLevel;
+  readonly taskId: string;
+  readonly context: Omit<NotificationContext, 'event' | 'triggerKind' | 'taskId'>;
+  readonly errorCode?: string;
+  readonly detail: string;
+}): NotificationMessage {
+  const service = asString(input.context.serviceName) ?? 'Sage';
+  const instance = asString(input.context.instanceName) ?? 'local';
+  const fullContext: NotificationContext = {
+    ...input.context,
+    serviceName: service,
+    instanceName: instance,
+    taskId: input.taskId,
+    triggerKind: 'lifecycle',
+    event: input.event,
+  };
+  const subject = formatSubjectLabel(fullContext, input.taskId);
+  const eventLabel = LIFECYCLE_EVENT_LABELS[input.event];
+  const title = `[${service} · ${instance}] ${eventLabel}：${subject}`.replace(/[\r\n]+/g, ' ').slice(0, 180);
+  const taskUrl = buildTaskUrl(fullContext.publicUrl, input.taskId);
+
+  const lines: string[] = [
+    `- **实例**：\`${service} (${instance})\` · **触发**：${formatTriggerLabel(fullContext)}`,
+    `- **任务**：\`${subject}\`${fullContext.modelId ? ` · **模型**：\`${fullContext.modelId}\`` : ''}`,
+  ];
+  if (fullContext.durationMs !== undefined || fullContext.toolCallsCompleted !== undefined) {
+    const execParts: string[] = [];
+    if (fullContext.durationMs !== undefined) {
+      execParts.push(
+        fullContext.timeoutMs !== undefined
+          ? `耗时 \`${formatDurationMs(fullContext.durationMs)}\` / 上限 \`${formatDurationMs(fullContext.timeoutMs)}\``
+          : `耗时 \`${formatDurationMs(fullContext.durationMs)}\``
+      );
+    }
+    if (fullContext.toolCallsCompleted !== undefined && fullContext.toolCallsCompleted > 0) {
+      const notifyNote =
+        fullContext.agentNotifySentCount !== undefined && fullContext.agentNotifySentCount > 0
+          ? `（已调 \`notify_send\` ${fullContext.agentNotifySentCount} 次）`
+          : '';
+      execParts.push(`已完成 \`${fullContext.toolCallsCompleted}\` 次工具调用${notifyNote}`);
+    } else if (fullContext.agentNotifySentCount !== undefined && fullContext.agentNotifySentCount > 0) {
+      execParts.push(`已调 \`notify_send\` ${fullContext.agentNotifySentCount} 次`);
+    }
+    if (execParts.length > 0) lines.push(`- **执行**：${execParts.join('，')}`);
+  }
+  const cleanDetail = input.detail.trim().slice(0, 400);
+  if (input.event === 'succeeded') {
+    lines.push(`- **结果**：${cleanDetail || '执行成功'}`);
+  } else {
+    const reason = input.errorCode ? `\`${input.errorCode}\`${cleanDetail ? ` — ${cleanDetail}` : ''}` : cleanDetail;
+    lines.push(`- **原因**：${reason || eventLabel}`);
+  }
+  lines.push(`- **定位**：\`${input.taskId}\`${taskUrl ? ` · [打开运行日志](${taskUrl})` : ''}`);
+
+  return {
+    severity: input.severity,
+    title,
+    message: lines.join('\n'),
+    taskId: input.taskId,
+    context: fullContext,
+  };
+}
+
+export function formatChannelTestNotification(input: {
+  readonly channelId: string;
+  readonly channelName: string;
+  readonly channelKind: NotifyAdapterKind;
+  readonly instanceName: string;
+  readonly publicUrl?: string;
+  readonly title?: string;
+  readonly message?: string;
+}): NotificationMessage {
+  const title = asString(input.title) ?? `[Sage · ${input.instanceName}] 渠道测试：${input.channelName}`;
+  const defaultLines = [
+    `- **实例**：\`Sage (${input.instanceName})\`${input.publicUrl ? ` · ${input.publicUrl}` : ''}`,
+    `- **渠道**：\`${input.channelName}\`（ID: \`${input.channelId}\`，类型: \`${input.channelKind}\`）`,
+    '- **说明**：连通性测试消息，通道收信正常。',
+  ];
+  const message = asString(input.message) ?? defaultLines.join('\n');
+  return {
+    severity: 'info',
+    title,
+    message,
+    context: {
+      serviceName: 'Sage',
+      instanceName: input.instanceName,
+      ...(input.publicUrl === undefined ? {} : { publicUrl: input.publicUrl }),
+      channelId: input.channelId,
+      channelName: input.channelName,
+      triggerKind: 'test',
+    },
+  };
+}
+
 export function buildChannelRequest(
   channel: NotificationAdapterChannel,
   message: NotificationMessage,
   nowMs = Date.now()
 ): BuiltNotificationRequest {
   const cfg = channel.config;
+  const ctx = message.context;
+  const effectiveTaskId = message.taskId ?? ctx?.taskId;
+  const taskUrl = buildTaskUrl(ctx?.publicUrl, effectiveTaskId);
+  const groupKey = deriveNotificationGroupKey(ctx);
+  const tags = deriveNotificationTags(ctx);
   const preview = `[${message.severity.toUpperCase()}] ${message.title}: ${message.message}`.slice(0, 500);
 
   if (channel.kind === 'hela') {
@@ -70,45 +329,63 @@ export function buildChannelRequest(
       ...asHeaders(cfg['headers']),
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     };
-    const level = message.severity === 'critical' ? 'error' : message.severity === 'warning' ? 'warning' : 'info';
+    const level =
+      ctx?.event === 'succeeded'
+        ? 'success'
+        : message.severity === 'critical'
+          ? 'error'
+          : message.severity === 'warning'
+            ? 'warning'
+            : 'info';
+    const footer = ctx?.triggerKind === 'agent_alert' ? formatSourceFooter(ctx, effectiveTaskId, 'markdown') : undefined;
+    const content = footer ? `${message.message}${footer}` : message.message;
     const body = JSON.stringify({
       title: message.title,
-      content: message.message,
+      content,
       format: 'markdown',
       level,
       severity: message.severity,
       source: 'sage',
-      ...(message.taskId ? { taskId: message.taskId } : {}),
+      ...(effectiveTaskId ? { taskId: effectiveTaskId } : {}),
+      ...(groupKey ? { groupKey } : {}),
+      ...(tags.length > 0 ? { tags } : {}),
     });
     return { url, method: 'POST', headers, body, payloadPreview: preview };
   }
 
-  if (channel.kind === 'feishu') {
-    const url = asString(cfg['webhookUrl']) ?? asString(cfg['url']);
-    if (!url) throw new Error('NOTIFY_CHANNEL_CONFIG_INVALID: feishu channel requires webhookUrl');
-    const secret = asString(cfg['secret']);
-    const payload: Record<string, unknown> = {
-      msg_type: 'text',
-      content: {
-        text: `[${message.severity.toUpperCase()}] ${message.title}\n${message.message}${message.taskId ? `\nTask: ${message.taskId}` : ''}`,
-      },
-    };
-    if (secret) {
-      const timestamp = String(Math.floor(nowMs / 1000));
-      const stringToSign = `${timestamp}\n${secret}`;
-      payload['timestamp'] = timestamp;
-      payload['sign'] = createHmac('sha256', stringToSign).digest('base64');
+  if (channel.kind === 'feishu' || channel.kind === 'dingtalk') {
+    const footer = ctx?.triggerKind === 'agent_alert' ? formatSourceFooter(ctx, effectiveTaskId, 'text') : undefined;
+    let textContent = `[${message.severity.toUpperCase()}] ${message.title}\n${message.message}`;
+    if (footer) {
+      textContent += footer;
+    } else {
+      if (effectiveTaskId && !textContent.includes(effectiveTaskId)) textContent += `\nTask: ${effectiveTaskId}`;
+      if (taskUrl && !textContent.includes(taskUrl)) textContent += `\nURL: ${taskUrl}`;
     }
-    return {
-      url,
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
-      payloadPreview: preview,
-    };
-  }
 
-  if (channel.kind === 'dingtalk') {
+    if (channel.kind === 'feishu') {
+      const url = asString(cfg['webhookUrl']) ?? asString(cfg['url']);
+      if (!url) throw new Error('NOTIFY_CHANNEL_CONFIG_INVALID: feishu channel requires webhookUrl');
+      const secret = asString(cfg['secret']);
+      const payload: Record<string, unknown> = {
+        msg_type: 'text',
+        content: { text: textContent },
+      };
+      if (secret) {
+        const timestamp = String(Math.floor(nowMs / 1000));
+        const stringToSign = `${timestamp}\n${secret}`;
+        payload['timestamp'] = timestamp;
+        payload['sign'] = createHmac('sha256', stringToSign).digest('base64');
+      }
+      return {
+        url,
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+        payloadPreview: preview,
+      };
+    }
+
     const baseWebhook = asString(cfg['webhookUrl']) ?? asString(cfg['url']);
     if (!baseWebhook) throw new Error('NOTIFY_CHANNEL_CONFIG_INVALID: dingtalk channel requires webhookUrl');
     const secret = asString(cfg['secret']);
@@ -122,9 +399,7 @@ export function buildChannelRequest(
     }
     const body = JSON.stringify({
       msgtype: 'text',
-      text: {
-        content: `[${message.severity.toUpperCase()}] ${message.title}\n${message.message}${message.taskId ? `\nTask: ${message.taskId}` : ''}`,
-      },
+      text: { content: textContent },
     });
     return {
       url,
@@ -146,8 +421,11 @@ export function buildChannelRequest(
     severity: message.severity,
     title: message.title,
     message: message.message,
-    ...(message.taskId ? { taskId: message.taskId } : {}),
+    ...(effectiveTaskId ? { taskId: effectiveTaskId } : {}),
     ...(message.metadata ? { metadata: message.metadata } : {}),
+    ...(ctx ? { context: { ...ctx, ...(taskUrl ? { taskUrl } : {}) } } : {}),
+    ...(groupKey ? { groupKey } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
     timestamp: new Date(nowMs).toISOString(),
   });
   return { url, method, headers, body, payloadPreview: preview };
@@ -231,6 +509,7 @@ export function createNotifySendTool(options: {
   readonly urlPolicy: OutboundUrlPolicyOptions;
   readonly scrubber?: SecretScrubber;
   readonly taskId?: string;
+  readonly context?: Omit<NotificationContext, 'triggerKind'>;
   readonly fetchImpl?: typeof fetch;
   readonly sendImpl?: typeof sendNotification;
   readonly onDelivery?: (record: NotifyDeliveryHookInput) => Promise<void> | void;
@@ -313,9 +592,24 @@ export function createNotifySendTool(options: {
       const sendFn = options.sendImpl ?? sendNotification;
       const results: Array<{ channelId: string; status: 'sent' | 'failed'; httpStatus?: number; errorMessage?: string }> = [];
       for (const ch of targets) {
+        const messageContext: NotificationContext | undefined = options.context
+          ? {
+              ...options.context,
+              ...(options.taskId ? { taskId: options.taskId } : {}),
+              triggerKind: 'agent_alert',
+              channelId: ch.id,
+              channelName: ch.name,
+            }
+          : undefined;
         const res = await sendFn(
           ch,
-          { severity, title, message, ...(options.taskId ? { taskId: options.taskId } : {}) },
+          {
+            severity,
+            title,
+            message,
+            ...(options.taskId ? { taskId: options.taskId } : {}),
+            ...(messageContext === undefined ? {} : { context: messageContext }),
+          },
           {
             urlPolicy: options.urlPolicy,
             ...(options.scrubber ? { scrubber: options.scrubber } : {}),

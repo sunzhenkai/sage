@@ -589,8 +589,11 @@ describe('S2 worker runtime-env execution', () => {
     };
 
     let capturedToolNames: string[] = [];
+    const sentLifecycleMessages: Array<{ title: string; message: string; context?: Record<string, unknown> }> = [];
     const activities = createAgentTaskActivities({
       secretBackend,
+      instanceName: 'lnv',
+      publicUrl: 'http://sage.lan',
       store: commitStore,
       projectionStore: { writeProjection: async () => undefined },
       outputStore,
@@ -611,7 +614,12 @@ describe('S2 worker runtime-env execution', () => {
           return { tenantId, ...write };
         },
       },
-      sendNotificationImpl: async () => {
+      sendNotificationImpl: async (_channel, msg) => {
+        sentLifecycleMessages.push({
+          title: msg.title,
+          message: msg.message,
+          ...(msg.context ? { context: msg.context as Record<string, unknown> } : {}),
+        });
         throw new Error('upstream webhook down');
       },
       providerConnections: {
@@ -700,6 +708,18 @@ describe('S2 worker runtime-env execution', () => {
     expect(res.done).toBe(true);
     expect(capturedToolNames).toEqual(['notify_send']);
     expect(deliveries).toEqual([{ triggerKind: 'lifecycle', status: 'failed', channelId: 'hela-ops' }]);
+    expect(sentLifecycleMessages).toHaveLength(1);
+    expect(sentLifecycleMessages[0]?.title).toBe('[Sage · lnv] 任务完成：Notify check');
+    expect(sentLifecycleMessages[0]?.message).toContain('http://sage.lan/tasks/adhoc-notify-1');
+    expect(sentLifecycleMessages[0]?.context).toMatchObject({
+      instanceName: 'lnv',
+      publicUrl: 'http://sage.lan',
+      taskTitle: 'Notify check',
+      triggerSource: 'standalone',
+      triggerKind: 'lifecycle',
+      event: 'succeeded',
+      channelId: 'hela-ops',
+    });
   });
 
   it('wires Vault-backed web_search/web_fetch when capability://web-tools/v1 is bound', async () => {
@@ -812,5 +832,185 @@ describe('S2 worker runtime-env execution', () => {
     const res: AgentSliceResult = await env.run(activities.executeAgentSlice, input);
     expect(res.outcome).toBe('committed');
     expect(capturedToolNames).toEqual(['web_search', 'web_fetch']);
+  });
+
+  it('includes app, model, progress, notify_send count, and link in package timeout lifecycle notification', async () => {
+    const secretBackend = new LocalAesGcmSecretBackend([randomBytes(32)]);
+    const sentMessages: Array<{ title: string; message: string; context?: Record<string, unknown> }> = [];
+    const commitStore: TaskCommitStore = {
+      claimSlice: async (): Promise<SliceClaim> => ({ status: 'claimed' }),
+      commitSlice: async () => undefined,
+      markEffectUnknown: async () => undefined,
+      markSliceFailed: async () => undefined,
+      cancelSlice: async () => undefined,
+    };
+    const outputStore: TaskRunOutputStore = {
+      writeRunOutput: async () => ({ status: 'stored' }),
+      getRunOutput: async () => undefined,
+    };
+
+    const activities = createAgentTaskActivities({
+      secretBackend,
+      instanceName: 'lnv',
+      publicUrl: 'http://sage.lan',
+      store: commitStore,
+      projectionStore: { writeProjection: async () => undefined },
+      outputStore,
+      inputResolver: { resolve: async () => 'Run public host guard' },
+      notifications: {
+        getNotificationChannel: async () => ({
+          tenantId: 'tenant-local',
+          id: 'hela-ops',
+          name: 'Hela Ops',
+          kind: 'hela',
+          config: { baseUrl: 'http://hela.lan' },
+          enabled: true,
+          createdAt: '2026-12-18T00:00:00Z',
+          updatedAt: '2026-12-18T00:00:00Z',
+        }),
+        appendNotificationDelivery: async (tenantId, write) => ({ tenantId, ...write }),
+      },
+      sendNotificationImpl: async (_channel, msg) => {
+        sentMessages.push({
+          title: msg.title,
+          message: msg.message,
+          ...(msg.context ? { context: msg.context as Record<string, unknown> } : {}),
+        });
+        return { ok: true, status: 'sent', httpStatus: 201, payloadPreview: msg.title };
+      },
+      providerConnections: {
+        listProviderConnections: async () => [
+          {
+            tenantId: 'tenant-local',
+            id: 'conn-1',
+            name: 'Zhipu',
+            source: 'user',
+            adapterKind: 'openai-compatible',
+            baseUrl: 'https://api.example.invalid/v1',
+            modelId: 'glm-5.3-flash',
+            enabled: true,
+            credentialPresent: true,
+            createdAt: '2026-12-18T00:00:00Z',
+            updatedAt: '2026-12-18T00:00:00Z',
+          },
+        ],
+        getProviderConnection: async () => ({
+          tenantId: 'tenant-local',
+          id: 'conn-1',
+          name: 'Zhipu',
+          source: 'user',
+          adapterKind: 'openai-compatible',
+          baseUrl: 'https://api.example.invalid/v1',
+          modelId: 'glm-5.3-flash',
+          enabled: true,
+          credentialPresent: true,
+          createdAt: '2026-12-18T00:00:00Z',
+          updatedAt: '2026-12-18T00:00:00Z',
+        }),
+        getProviderCredential: async () => ({ ...secretBackend.seal('test-key'), updatedAt: '2026-12-18T00:00:00Z' }),
+      } as unknown as NonNullable<Parameters<typeof createAgentTaskActivities>[0]['providerConnections']>,
+      packageInputReader: {
+        getPackageInput: async (tenantId, taskId) => ({
+          tenantId,
+          taskId,
+          releaseId: 'sha256:ea7f99',
+          releaseDigest: 'sha256:ea7f99',
+          assembledInput: 'Run public host guard',
+          assetDigests: {},
+          runContract: {
+            appId: 'public-host-guard',
+            releaseVersion: '2.2.2',
+            triggerSource: 'manual',
+          },
+          resolvedRuntimeEnv: {
+            schemaVersion: 'RuntimeEnvSnapshot.v1',
+            harness: { kind: 'native' },
+            provider: { connectionId: 'conn-1', modelId: 'glm-5.3-flash' },
+            skillSlugs: [],
+            mcpServerIds: [],
+            vaultSecretNames: [],
+            notify: { channelIds: ['hela-ops'], onEvents: ['timeout', 'failed'], enableAgentTool: true, maxAgentAlerts: 3 },
+            capabilities: [],
+            envVars: {},
+            executionPolicy: { permissionMode: 'allow_all' },
+          },
+          createdAt: '2026-12-18T12:49:57Z',
+        }),
+      },
+      liveClientFactory: (route, _mode, _max, _caps, onProgress, _validate, harnixOptions) => {
+        const notifyTool = (harnixOptions?.extraTools ?? []).find((t) => t.name === 'notify_send');
+        return {
+          run: () => ({
+            events: (async function* () {
+              // no-op
+            })(),
+            result: (async () => {
+              onProgress?.({
+                kind: 'tool.completed',
+                turn: 1,
+                index: 1,
+                totalInTurn: 2,
+                toolCallId: 'tc-1',
+                toolName: 'ssh_readonly_inspect',
+                arguments: {},
+                ok: true,
+                durationMs: 100,
+                resultContent: '{}',
+              });
+              await notifyTool?.execute(
+                { severity: 'info', title: '公网安全巡检', message: '已完成巡检' },
+                new AbortController().signal
+              );
+              onProgress?.({
+                kind: 'tool.completed',
+                turn: 1,
+                index: 2,
+                totalInTurn: 2,
+                toolCallId: 'tc-2',
+                toolName: 'notify_send',
+                arguments: {},
+                ok: true,
+                durationMs: 30,
+                resultContent: '{"ok":true}',
+              });
+              void route;
+              return { status: 'cancelled' as const, usage: { turns: 1, toolCalls: 2, tokens: 100 } };
+            })(),
+            cancel: () => undefined,
+          }),
+        } as unknown as ReturnType<typeof createLivePackageAgentClient>;
+      },
+    });
+
+    const env = new MockActivityEnvironment();
+    const input: ExecuteAgentSliceInput = {
+      schemaVersion: '1',
+      taskType: 'sage.agent-task.v1',
+      taskId: 'pkg-timeout-1',
+      tenantId: 'tenant-local',
+      workflowId: 'wf-t1',
+      targetId: 'sage-dev-us',
+      attempt: 1,
+      sliceNumber: 1,
+      inputRef: 'task-input://package/tenant-local/pkg-timeout-1',
+      limits: { maxTurns: 20, maxToolCalls: 60, maxTokens: 200_000, timeoutMs: 300_000 },
+    };
+
+    await expect(env.run(activities.executeAgentSlice, input)).rejects.toThrow('TASK_SLICE_CANCELLED');
+    expect(sentMessages).toHaveLength(2);
+    // 1st: agent notify_send alert carries agent_alert context
+    expect(sentMessages[0]?.title).toBe('公网安全巡检');
+    expect(sentMessages[0]?.context).toMatchObject({
+      instanceName: 'lnv',
+      appId: 'public-host-guard',
+      releaseVersion: '2.2.2',
+      triggerSource: 'manual',
+      triggerKind: 'agent_alert',
+    });
+    // 2nd: lifecycle timeout alert carries full context, tool progress, notify_send count, and URL
+    expect(sentMessages[1]?.title).toBe('[Sage · lnv] 任务超时/取消：public-host-guard@2.2.2');
+    expect(sentMessages[1]?.message).toContain('glm-5.3-flash');
+    expect(sentMessages[1]?.message).toContain('已完成 `2` 次工具调用（已调 `notify_send` 1 次）');
+    expect(sentMessages[1]?.message).toContain('http://sage.lan/tasks/pkg-timeout-1');
   });
 });

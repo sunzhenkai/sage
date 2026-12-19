@@ -14,6 +14,8 @@ import {
 import {
   LOCAL_EGRESS_ALLOWLIST_ENV,
   SecretScrubber,
+  formatChannelTestNotification,
+  resolveSageInstanceIdentity,
   sendNotification,
   type NotificationAdapterChannel,
   type NotificationMessage,
@@ -33,6 +35,8 @@ export interface RegisterNotifyChannelsRoutesOptions {
   readonly authenticator: NotifyPrincipalAuthenticator;
   readonly deploymentMode?: OutboundDeploymentMode;
   readonly localAllowlist?: string;
+  readonly instanceName?: string;
+  readonly publicUrl?: string;
   readonly sendImpl?: (
     channel: NotificationAdapterChannel,
     message: NotificationMessage,
@@ -217,10 +221,11 @@ export function registerNotifyChannelsRoutes(app: FastifyInstance, options: Regi
       return sendError(reply, 404, 'NOTIFY_CHANNEL_NOT_FOUND', `Notification channel '${request.params.id}' was not found`);
     }
     const body = (request.body ?? {}) as Record<string, unknown>;
-    const title = typeof body['title'] === 'string' && body['title'].trim() ? body['title'].trim() : 'Sage Test Notification';
-    const message = typeof body['message'] === 'string' && body['message'].trim()
-      ? body['message'].trim()
-      : `Connectivity test for channel '${channel.name}' (${channel.kind})`;
+    const customTitle = typeof body['title'] === 'string' && body['title'].trim() ? body['title'].trim() : undefined;
+    const customMessage = typeof body['message'] === 'string' && body['message'].trim() ? body['message'].trim() : undefined;
+    const defaultIdentity = resolveSageInstanceIdentity();
+    const instanceName = options.instanceName?.trim() || defaultIdentity.instanceName;
+    const publicUrl = options.publicUrl?.trim().replace(/\/+$/, '') || defaultIdentity.publicUrl;
 
     const scrubber = new SecretScrubber();
     const lookupSecret = async (name: string): Promise<string | undefined> => {
@@ -248,7 +253,15 @@ export function registerNotifyChannelsRoutes(app: FastifyInstance, options: Regi
       kind: channel.kind,
       config: resolvedConfig,
     };
-    const msg: NotificationMessage = { severity: 'info', title, message };
+    const msg: NotificationMessage = formatChannelTestNotification({
+      channelId: channel.id,
+      channelName: channel.name,
+      channelKind: channel.kind,
+      instanceName,
+      ...(publicUrl === undefined ? {} : { publicUrl }),
+      ...(customTitle === undefined ? {} : { title: customTitle }),
+      ...(customMessage === undefined ? {} : { message: customMessage }),
+    });
     const result = options.sendImpl
       ? await options.sendImpl(adapterChannel, msg, scrubber)
       : await sendNotification(adapterChannel, msg, {

@@ -169,7 +169,8 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
         const resolved = await options.releaseResolver.resolveRelease(options.tenantId, request.params.releaseId);
         if (resolved === undefined) return sendError(reply, 404, 'RELEASE_NOT_FOUND', 'Release not found');
         const release = resolved.release;
-        if (options.appStatus !== undefined && options.appStatus.getApp(options.tenantId, release.packageId) === undefined) {
+        const appRecord = options.appStatus?.getApp(options.tenantId, release.packageId);
+        if (options.appStatus !== undefined && appRecord === undefined) {
           return sendError(reply, 404, 'APP_DELETED', `App '${release.packageId}' is deleted or missing`);
         }
         const manifest = resolved.lockPayload.manifest;
@@ -317,15 +318,18 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
         const declaredFiles = selectedTask?.output.files ?? [];
         const declaredCapabilities = manifest.capabilityRefs ?? [];
         const manifestRoute = manifest.modelRoute;
-        const runContract = selectedTask === undefined && declaredSchemaAsset === undefined && declaredFiles.length === 0 && declaredCapabilities.length === 0 && manifestRoute === undefined
-          ? undefined
-          : {
-              ...(selectedTask === undefined ? {} : { task: selectedTask.name }),
-              ...(declaredSchemaAsset === undefined ? {} : { schema: declaredSchemaAsset.content }),
-              ...(declaredFiles.length === 0 ? {} : { files: [...declaredFiles] }),
-              ...(declaredCapabilities.length === 0 ? {} : { capabilityRefs: [...declaredCapabilities] }),
-              ...(manifestRoute === undefined ? {} : { modelRoute: manifestRoute })
-            };
+        const appName = appRecord?.app.name?.trim();
+        const runContract = {
+          ...(selectedTask === undefined ? {} : { task: selectedTask.name }),
+          ...(declaredSchemaAsset === undefined ? {} : { schema: declaredSchemaAsset.content }),
+          ...(declaredFiles.length === 0 ? {} : { files: [...declaredFiles] }),
+          ...(declaredCapabilities.length === 0 ? {} : { capabilityRefs: [...declaredCapabilities] }),
+          ...(manifestRoute === undefined ? {} : { modelRoute: manifestRoute }),
+          appId: release.packageId,
+          ...(appName && appName !== release.packageId ? { appName } : {}),
+          releaseVersion: release.packageVersion,
+          triggerSource: 'manual' as const,
+        };
         const record: TaskPackageInputRecord = {
           tenantId: options.tenantId,
           taskId,
