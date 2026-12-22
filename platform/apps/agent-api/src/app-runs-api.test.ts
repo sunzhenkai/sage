@@ -243,9 +243,9 @@ describe('App run history API', () => {
     const { app } = await api({ harness });
     const releases = await seedApp(app);
     harness.entries.push(
-      { taskId: 'pkg-sched-pre-1', releaseId: releases.v2.releaseId, releaseDigest: `sha256:${'a'.repeat(64)}`, createdAt: '2026-10-20T00:03:00.000Z', taskName: 'premarket', scheduleId: 'vanta-premarket', triggerSource: 'schedule' },
+      { taskId: 'pkg-sched-pre-1', releaseId: releases.v2.releaseId, releaseDigest: `sha256:${'a'.repeat(64)}`, createdAt: '2026-10-20T00:03:00.000Z', taskName: 'premarket', scheduleId: 'market-premarket', triggerSource: 'schedule' },
       { taskId: 'pkg-man-pre-2', releaseId: releases.v2.releaseId, releaseDigest: `sha256:${'a'.repeat(64)}`, createdAt: '2026-10-20T00:02:00.000Z', taskName: 'premarket', triggerSource: 'manual' },
-      { taskId: 'pkg-sched-eod-3', releaseId: releases.v2.releaseId, releaseDigest: `sha256:${'a'.repeat(64)}`, createdAt: '2026-10-20T00:01:00.000Z', taskName: 'eod-review', scheduleId: 'vanta-eod', triggerSource: 'schedule' }
+      { taskId: 'pkg-sched-eod-3', releaseId: releases.v2.releaseId, releaseDigest: `sha256:${'a'.repeat(64)}`, createdAt: '2026-10-20T00:01:00.000Z', taskName: 'eod-review', scheduleId: 'market-eod', triggerSource: 'schedule' }
     );
     harness.inputs.set('tenant-local:pkg-sched-pre-1', {
       tenantId: 'tenant-local',
@@ -254,20 +254,20 @@ describe('App run history API', () => {
       releaseDigest: `sha256:${'a'.repeat(64)}`,
       assembledInput: 'prompt',
       assetDigests: {},
-      runContract: { task: 'premarket', scheduleId: 'vanta-premarket', triggerSource: 'schedule' },
+      runContract: { task: 'premarket', scheduleId: 'market-premarket', triggerSource: 'schedule' },
       createdAt: '2026-10-20T00:03:00.000Z',
     });
 
     const byTask = await app.inject('/v1/apps/demo-app/runs?task=premarket&source=schedule');
     expect(byTask.statusCode).toBe(200);
     expect(byTask.json().runs).toMatchObject([
-      { taskId: 'pkg-sched-pre-1', taskName: 'premarket', scheduleId: 'vanta-premarket', source: 'schedule' },
+      { taskId: 'pkg-sched-pre-1', taskName: 'premarket', scheduleId: 'market-premarket', source: 'schedule' },
     ]);
     expect(harness.listCalls.at(-1)).toMatchObject({ taskName: 'premarket', source: 'schedule' });
 
-    const bySched = await app.inject('/v1/apps/demo-app/runs?scheduleId=vanta-eod');
+    const bySched = await app.inject('/v1/apps/demo-app/runs?scheduleId=market-eod');
     expect(bySched.statusCode).toBe(200);
-    expect(bySched.json().runs).toMatchObject([{ taskId: 'pkg-sched-eod-3', taskName: 'eod-review', scheduleId: 'vanta-eod' }]);
+    expect(bySched.json().runs).toMatchObject([{ taskId: 'pkg-sched-eod-3', taskName: 'eod-review', scheduleId: 'market-eod' }]);
 
     const badSource = await app.inject('/v1/apps/demo-app/runs?source=cron');
     expect(badSource.statusCode).toBe(400);
@@ -278,7 +278,7 @@ describe('App run history API', () => {
     expect(detail.json().run).toMatchObject({
       taskId: 'pkg-sched-pre-1',
       taskName: 'premarket',
-      scheduleId: 'vanta-premarket',
+      scheduleId: 'market-premarket',
       source: 'schedule',
     });
     await app.close();

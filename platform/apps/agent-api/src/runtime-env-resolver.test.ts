@@ -165,7 +165,7 @@ describe('resolveAndFreezeTaskRuntimeEnv', () => {
   it('preserves appBinding.override fields when scheduleBinding.override is also present (5-layer merge)', async () => {
     const appBinding: AppRuntimeBindingRecord = {
       tenantId: 'tenant-local',
-      appId: 'vanta-app',
+      appId: 'market-app',
       override: {
         provider: { connectionId: 'conn-1', modelId: 'gpt-4o' },
         vaultSecretNames: ['API_SECRET_A', 'API_SECRET_B'],
@@ -246,7 +246,7 @@ describe('resolveAndFreezeTaskRuntimeEnv', () => {
 
     const snapshot = await resolveAndFreezeTaskRuntimeEnv({
       tenantId: 'tenant-local',
-      appId: 'vanta-app',
+      appId: 'market-app',
       scheduleId: 'sched-premarket',
       runOverride: { envVars: { RUN_FLAG: '1' } },
       stores,
@@ -277,11 +277,11 @@ describe('resolveAndFreezeTaskRuntimeEnv', () => {
 
     const preview = await previewScheduleRuntimeEnv({
       tenantId: 'tenant-local',
-      appId: 'vanta-app',
+      appId: 'market-app',
       scheduleId: 'sched-premarket',
       stores,
     });
-    expect(preview.appId).toBe('vanta-app');
+    expect(preview.appId).toBe('market-app');
     expect(preview.inherited.envVars).toEqual({ APP_ENDPOINT: 'https://api.example.invalid', SHARED: 'from-app' });
     expect(preview.inherited.executionPolicy.maxTurns).toBeUndefined();
     expect(preview.effective.envVars).toEqual({

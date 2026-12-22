@@ -336,8 +336,8 @@ describe('schedule dispatcher activities', () => {
         appId: 'app-1',
         override: {
           harness: { kind: 'acp', acpAgentId: 'kimi' },
-          vaultSecretNames: ['KIMI_API_KEY', 'VANTA_API_KEY'],
-          envVars: { VANTA_BASE_URL: 'https://vanta.example.invalid' },
+          vaultSecretNames: ['AGENT_API_KEY', 'MARKET_API_KEY'],
+          envVars: { MARKET_API_URL: 'https://market.example.invalid' },
           notify: { channelIds: ['ch-1'], onEvents: ['failed'], enableAgentTool: true, maxAgentAlerts: 3 },
           executionPolicy: { permissionMode: 'allow_all', timeoutMs: 600_000 },
         },
@@ -353,8 +353,8 @@ describe('schedule dispatcher activities', () => {
         updatedAt: '2026-12-22T00:00:00Z',
       },
     });
-    expect(merged?.vaultSecretNames).toEqual(['KIMI_API_KEY', 'VANTA_API_KEY']);
-    expect(merged?.envVars).toEqual({ VANTA_BASE_URL: 'https://vanta.example.invalid', WINDOW: 'morning' });
+    expect(merged?.vaultSecretNames).toEqual(['AGENT_API_KEY', 'MARKET_API_KEY']);
+    expect(merged?.envVars).toEqual({ MARKET_API_URL: 'https://market.example.invalid', WINDOW: 'morning' });
     expect(merged?.notify).toEqual({ channelIds: ['ch-1'], onEvents: ['failed'], enableAgentTool: true, maxAgentAlerts: 3 });
     expect(merged?.executionPolicy).toEqual({ permissionMode: 'allow_all', timeoutMs: 600_000, maxTurns: 12 });
   });
@@ -365,7 +365,7 @@ describe('schedule dispatcher activities', () => {
       definition: definition({
         preflight: {
           kind: 'http-json',
-          url: '{{env:VANTA_URL}}/api/market/global',
+          url: '{{env:MARKET_URL}}/api/market/global',
           jsonPath: 'markets.CN.day_type',
           equals: 'trading',
         },
@@ -385,9 +385,9 @@ describe('schedule dispatcher activities', () => {
       specStore: specStore(),
       idempotencyStore: idempotencyStore(),
       auditOutbox: auditOutbox(),
-      resolveRuntimeEnv: async () => ({ envVars: { VANTA_URL: 'http://market.example.internal:8045' } }),
+      resolveRuntimeEnv: async () => ({ envVars: { MARKET_URL: 'http://market.example.internal:8045' } }),
       evaluatePreflight: async ({ envVars }) => {
-        expect(envVars?.VANTA_URL).toBe('http://market.example.internal:8045');
+        expect(envVars?.MARKET_URL).toBe('http://market.example.internal:8045');
         return {
           decision: 'skip',
           errorCode: 'PREFLIGHT_CONDITION_UNMET',

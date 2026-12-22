@@ -8,6 +8,7 @@ export const PREFLIGHT_MAX_BODY_BYTES = 256 * 1024;
 const ENV_TEMPLATE_PATTERN = /\{\{env:([A-Za-z_][A-Za-z0-9_]{0,127})\}\}/g;
 const VAULT_TEMPLATE_PATTERN = /\{\{vault:([a-zA-Z][a-zA-Z0-9_.-]{0,63})\}\}/g;
 const FORBIDDEN_PATH_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
+const KEY_SELECTOR_SEGMENT_PATTERN = /^([A-Za-z0-9_-]+)\[([A-Za-z0-9_-]+)=([A-Za-z0-9_-]+)\]$/;
 
 export interface EvaluateSchedulePreflightInput {
   readonly preflight: SchedulePreflightCondition;
@@ -22,7 +23,7 @@ export type SchedulePreflightOutcome =
   | { readonly decision: 'skip'; readonly errorCode: 'PREFLIGHT_CONDITION_UNMET' | 'PREFLIGHT_PROBE_FAILED'; readonly detail: string; readonly actualValue?: unknown }
   | { readonly decision: 'fail'; readonly errorCode: 'PREFLIGHT_PROBE_FAILED' | 'PREFLIGHT_SSRF_DENIED'; readonly detail: string };
 
-/** 纯点路径 JSON 取值：仅允许对象自有属性与非负数组下标，严禁原型链访问或动态表达式。 */
+/** 纯点路径 JSON 取值：允许对象自有属性、非负数组下标以及静态数组按键匹配 `items[key=val]`，严禁原型链访问或动态表达式。 */
 export function extractJsonDotPath(root: unknown, dotPath: string): { readonly found: boolean; readonly value: unknown } {
   const segments = dotPath.split('.');
   let current: unknown = root;
@@ -32,6 +33,32 @@ export function extractJsonDotPath(root: unknown, dotPath: string): { readonly f
     }
     if (current === null || current === undefined || typeof current !== 'object') {
       return { found: false, value: undefined };
+    }
+    const selector = KEY_SELECTOR_SEGMENT_PATTERN.exec(segment);
+    if (selector !== null) {
+      const arrayProp = selector[1]!;
+      const matchField = selector[2]!;
+      const matchValue = selector[3]!;
+      if (FORBIDDEN_PATH_SEGMENTS.has(arrayProp) || FORBIDDEN_PATH_SEGMENTS.has(matchField)) {
+        return { found: false, value: undefined };
+      }
+      if (Array.isArray(current) || !Object.prototype.hasOwnProperty.call(current, arrayProp)) {
+        return { found: false, value: undefined };
+      }
+      const list = (current as Record<string, unknown>)[arrayProp];
+      if (!Array.isArray(list)) {
+        return { found: false, value: undefined };
+      }
+      const matched = list.find((item) => {
+        if (item === null || item === undefined || typeof item !== 'object' || Array.isArray(item)) return false;
+        if (!Object.prototype.hasOwnProperty.call(item, matchField)) return false;
+        const fieldVal = (item as Record<string, unknown>)[matchField];
+        return (typeof fieldVal === 'string' || typeof fieldVal === 'number' || typeof fieldVal === 'boolean')
+          && String(fieldVal) === matchValue;
+      });
+      if (matched === undefined) return { found: false, value: undefined };
+      current = matched;
+      continue;
     }
     if (Array.isArray(current)) {
       if (!/^\d+$/.test(segment)) return { found: false, value: undefined };

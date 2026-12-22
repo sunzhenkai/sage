@@ -313,8 +313,8 @@ describe('/v1/schedules API', () => {
         budget: { limits: [{ dimension: 'runs', limit: 20 }], windowMs: 86_400_000 },
         preflight: {
           kind: 'http-json',
-          url: '{{env:VANTA_URL}}/api/market/global',
-          headers: { Authorization: 'Bearer {{vault:VANTA_API_KEY}}' },
+          url: '{{env:MARKET_API_URL}}/api/market/global',
+          headers: { Authorization: 'Bearer {{vault:MARKET_API_KEY}}' },
           jsonPath: 'markets.CN.day_type',
           equals: 'trading',
           onError: 'run',

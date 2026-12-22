@@ -21,10 +21,20 @@ const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 describe('extractJsonDotPath', () => {
-  it('reads nested objects and array elements safely and blocks prototype traversal', () => {
-    const payload = { markets: { CN: { day_type: 'trading', sessions: ['am', 'pm'] } } };
+  it('reads nested objects, array indices, and static key-match selectors safely while blocking prototype traversal', () => {
+    const payload = {
+      markets: { CN: { day_type: 'trading', sessions: ['am', 'pm'] } },
+      globalMarkets: [
+        { market: 'US', day_type: 'holiday', phase: 'closed' },
+        { market: 'CN', day_type: 'trading', phase: 'open' },
+      ],
+    };
     expect(extractJsonDotPath(payload, 'markets.CN.day_type')).toEqual({ found: true, value: 'trading' });
     expect(extractJsonDotPath(payload, 'markets.CN.sessions.1')).toEqual({ found: true, value: 'pm' });
+    expect(extractJsonDotPath(payload, 'globalMarkets[market=CN].day_type')).toEqual({ found: true, value: 'trading' });
+    expect(extractJsonDotPath(payload, 'globalMarkets[market=US].phase')).toEqual({ found: true, value: 'closed' });
+    expect(extractJsonDotPath(payload, 'globalMarkets[market=HK].day_type')).toEqual({ found: false, value: undefined });
+    expect(extractJsonDotPath(payload, 'globalMarkets[__proto__=x].day_type')).toEqual({ found: false, value: undefined });
     expect(extractJsonDotPath(payload, 'markets.US.day_type')).toEqual({ found: false, value: undefined });
     expect(extractJsonDotPath(payload, '__proto__.polluted')).toEqual({ found: false, value: undefined });
     expect(extractJsonDotPath(payload, 'markets.constructor')).toEqual({ found: false, value: undefined });

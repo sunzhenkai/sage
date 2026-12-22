@@ -98,12 +98,12 @@ describe('resolveRuntimeEnv', () => {
       },
       overrideLayers: [
         {
-          vaultSecretNames: ['KIMI_API_KEY', 'VANTA_API_KEY'],
-          skillSlugs: ['vanta-skill'],
+          vaultSecretNames: ['AGENT_API_KEY', 'MARKET_API_KEY'],
+          skillSlugs: ['market-skill'],
           mcpServerIds: ['mcp-data'],
           capabilities: ['capability://web-tools/v1'],
           notify: { channelIds: ['ch-feishu'], onEvents: ['failed', 'timeout'], enableAgentTool: true, maxAgentAlerts: 4 },
-          envVars: { SHARED: 'app', VANTA_BASE_URL: 'https://vanta.example.invalid' },
+          envVars: { SHARED: 'app', MARKET_API_URL: 'https://market.example.invalid' },
           executionPolicy: { maxToolCalls: 40, maxTokens: 2_000_000 },
         },
         {
@@ -122,9 +122,9 @@ describe('resolveRuntimeEnv', () => {
       profileId: 'prof-base',
       harness: { kind: 'acp', acpAgentId: 'kimi' },
       provider: { connectionId: 'conn-global', modelId: 'model-global' },
-      skillSlugs: ['vanta-skill'],
+      skillSlugs: ['market-skill'],
       mcpServerIds: ['mcp-data'],
-      vaultSecretNames: ['KIMI_API_KEY', 'VANTA_API_KEY'],
+      vaultSecretNames: ['AGENT_API_KEY', 'MARKET_API_KEY'],
       capabilities: ['capability://web-tools/v1'],
       notify: {
         channelIds: ['ch-feishu'],
@@ -135,7 +135,7 @@ describe('resolveRuntimeEnv', () => {
       envVars: {
         BASE: '1',
         SHARED: 'app',
-        VANTA_BASE_URL: 'https://vanta.example.invalid',
+        MARKET_API_URL: 'https://market.example.invalid',
         TASK_WINDOW: 'premarket',
         RUN_TAG: 'manual-check',
       },

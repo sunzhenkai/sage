@@ -226,15 +226,15 @@ describe('notify-tools', () => {
     const premarketFail = formatLifecycleNotification({
       event: 'failed',
       severity: 'critical',
-      taskId: 'pkg-sched-vanta-pre-1',
+      taskId: 'pkg-sched-market-pre-1',
       context: {
-        instanceName: 'lnv',
+        instanceName: 'edge-1',
         publicUrl: 'https://sage.example.invalid',
-        appId: 'vanta-schedules',
+        appId: 'market-schedules',
         taskName: 'premarket-intel',
         releaseVersion: '2.0.0',
         triggerSource: 'schedule',
-        scheduleId: 'vanta-premarket-intel',
+        scheduleId: 'market-premarket-intel',
       },
       errorCode: 'SLICE_FAILED',
       detail: 'upstream error',
@@ -242,36 +242,36 @@ describe('notify-tools', () => {
     const eodFail = formatLifecycleNotification({
       event: 'failed',
       severity: 'critical',
-      taskId: 'pkg-sched-vanta-eod-1',
+      taskId: 'pkg-sched-market-eod-1',
       context: {
-        instanceName: 'lnv',
+        instanceName: 'edge-1',
         publicUrl: 'https://sage.example.invalid',
-        appId: 'vanta-schedules',
+        appId: 'market-schedules',
         taskName: 'eod-review',
         releaseVersion: '2.0.0',
         triggerSource: 'schedule',
-        scheduleId: 'vanta-eod-review',
+        scheduleId: 'market-eod-review',
       },
       errorCode: 'SLICE_FAILED',
       detail: 'upstream error',
     });
 
-    expect(premarketFail.title).toBe('[Sage · lnv] 任务失败：vanta-schedules / premarket-intel@2.0.0');
-    expect(eodFail.title).toBe('[Sage · lnv] 任务失败：vanta-schedules / eod-review@2.0.0');
-    expect(deriveNotificationGroupKey(premarketFail.context)).toBe('sage:lnv:vanta-schedules:vanta-premarket-intel:lifecycle');
-    expect(deriveNotificationGroupKey(eodFail.context)).toBe('sage:lnv:vanta-schedules:vanta-eod-review:lifecycle');
+    expect(premarketFail.title).toBe('[Sage · edge-1] 任务失败：market-schedules / premarket-intel@2.0.0');
+    expect(eodFail.title).toBe('[Sage · edge-1] 任务失败：market-schedules / eod-review@2.0.0');
+    expect(deriveNotificationGroupKey(premarketFail.context)).toBe('sage:edge-1:market-schedules:market-premarket-intel:lifecycle');
+    expect(deriveNotificationGroupKey(eodFail.context)).toBe('sage:edge-1:market-schedules:market-eod-review:lifecycle');
     expect(deriveNotificationGroupKey(premarketFail.context)).not.toBe(deriveNotificationGroupKey(eodFail.context));
     expect(deriveNotificationTags(premarketFail.context)).toContain('premarket-intel');
 
     // Manual subtask run isolates groupKey by taskName
     expect(
       deriveNotificationGroupKey({
-        instanceName: 'lnv',
-        appId: 'vanta-schedules',
+        instanceName: 'edge-1',
+        appId: 'market-schedules',
         taskName: 'weekly-review',
         triggerSource: 'manual',
         triggerKind: 'lifecycle',
       })
-    ).toBe('sage:lnv:vanta-schedules:weekly-review:lifecycle');
+    ).toBe('sage:edge-1:market-schedules:weekly-review:lifecycle');
   });
 });

@@ -1078,7 +1078,10 @@ export const SchedulePreflightConditionSchema = Type.Object({
     { maxProperties: 16 }
   )),
   timeoutMs: Type.Optional(Type.Integer({ minimum: 1_000, maximum: 15_000 })),
-  jsonPath: Type.String({ pattern: '^[A-Za-z0-9_.-]{1,256}$' }),
+  jsonPath: Type.String({
+    maxLength: 256,
+    pattern: '^[A-Za-z0-9_-]+(?:\\[[A-Za-z0-9_-]+=[A-Za-z0-9_-]+\\])?(?:\\.[A-Za-z0-9_-]+(?:\\[[A-Za-z0-9_-]+=[A-Za-z0-9_-]+\\])?)*$',
+  }),
   equals: Type.Optional(Type.Union([Type.String({ maxLength: 512 }), Type.Number(), Type.Boolean()])),
   in: Type.Optional(Type.Array(Type.Union([Type.String({ maxLength: 512 }), Type.Number(), Type.Boolean()]), { minItems: 1, maxItems: 32 })),
   onError: Type.Optional(Type.Union([Type.Literal('run'), Type.Literal('skip'), Type.Literal('fail')]))

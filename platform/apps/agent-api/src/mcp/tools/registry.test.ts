@@ -106,30 +106,30 @@ describe('MCP tool registry 覆盖断言', () => {
 
   it('包含多子任务定时调度新增 MCP 工具并映射正确路径', () => {
     const appScheds = allTools.find((t) => t.name === 'app_list_schedules');
-    expect(appScheds?.build({ appId: 'vanta-schedules' })).toEqual({
+    expect(appScheds?.build({ appId: 'market-schedules' })).toEqual({
       method: 'GET',
-      path: '/v1/apps/vanta-schedules/schedules',
+      path: '/v1/apps/market-schedules/schedules',
     });
     const appSync = allTools.find((t) => t.name === 'app_sync_schedules');
-    expect(appSync?.build({ appId: 'vanta-schedules', dryRun: false })).toEqual({
+    expect(appSync?.build({ appId: 'market-schedules', dryRun: false })).toEqual({
       method: 'POST',
-      path: '/v1/apps/vanta-schedules/schedules/sync',
+      path: '/v1/apps/market-schedules/schedules/sync',
       body: { dryRun: false },
     });
     const trigger = allTools.find((t) => t.name === 'schedule_trigger');
-    expect(trigger?.build({ scheduleId: 'vanta-premarket' })).toEqual({
+    expect(trigger?.build({ scheduleId: 'market-premarket' })).toEqual({
       method: 'POST',
-      path: '/v1/schedules/vanta-premarket/trigger',
+      path: '/v1/schedules/market-premarket/trigger',
     });
     const delSchedEnv = allTools.find((t) => t.name === 'schedule_runtime_env_delete');
-    expect(delSchedEnv?.build({ scheduleId: 'vanta-premarket' })).toEqual({
+    expect(delSchedEnv?.build({ scheduleId: 'market-premarket' })).toEqual({
       method: 'DELETE',
-      path: '/v1/schedules/vanta-premarket/runtime-env',
+      path: '/v1/schedules/market-premarket/runtime-env',
     });
     const listRuns = allTools.find((t) => t.name === 'app_list_runs');
-    expect(listRuns?.build({ appId: 'vanta-schedules', task: 'premarket', source: 'schedule' })).toEqual({
+    expect(listRuns?.build({ appId: 'market-schedules', task: 'premarket', source: 'schedule' })).toEqual({
       method: 'GET',
-      path: '/v1/apps/vanta-schedules/runs',
+      path: '/v1/apps/market-schedules/runs',
       query: { task: 'premarket', source: 'schedule' },
     });
   });

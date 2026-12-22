@@ -49,7 +49,7 @@ export function PreflightEditor({
                   <Field label={t('schedules.form.preflightUrl')}>
                     <Input
                       required
-                      placeholder="{{env:VANTA_BASE_URL}}/api/market/global"
+                      placeholder="{{env:MARKET_API_URL}}/api/market/global"
                       value={value.url}
                       onChange={(e) => patch({ url: e.target.value })}
                     />
@@ -66,7 +66,7 @@ export function PreflightEditor({
                 <Field label={t('schedules.form.preflightJsonPath')}>
                   <Input
                     required
-                    placeholder="markets.CN.day_type"
+                    placeholder="markets[market=CN].day_type"
                     value={value.jsonPath}
                     onChange={(e) => patch({ jsonPath: e.target.value })}
                   />
@@ -120,7 +120,7 @@ export function PreflightEditor({
                 <Textarea
                   rows={2}
                   className="font-mono text-xs"
-                  placeholder="Authorization=Bearer {{vault:VANTA_API_KEY}}"
+                  placeholder="Authorization=Bearer {{vault:MARKET_API_KEY}}"
                   value={value.headersText}
                   onChange={(e) => patch({ headersText: e.target.value })}
                 />

@@ -30,9 +30,9 @@ describe('manifest-inputs helpers', () => {
   it('round-trips preflight equals and in forms cleanly', () => {
     const eqState = preflightToFormState({
       kind: 'http-json',
-      url: '{{env:VANTA_BASE_URL}}/api/market/global',
+      url: '{{env:MARKET_API_URL}}/api/market/global',
       method: 'GET',
-      headers: { Authorization: 'Bearer {{vault:VANTA_API_KEY}}' },
+      headers: { Authorization: 'Bearer {{vault:MARKET_API_KEY}}' },
       timeoutMs: 4000,
       jsonPath: 'markets.CN.day_type',
       equals: 'trading',
@@ -44,9 +44,9 @@ describe('manifest-inputs helpers', () => {
       ok: true,
       value: {
         kind: 'http-json',
-        url: '{{env:VANTA_BASE_URL}}/api/market/global',
+        url: '{{env:MARKET_API_URL}}/api/market/global',
         method: 'GET',
-        headers: { Authorization: 'Bearer {{vault:VANTA_API_KEY}}' },
+        headers: { Authorization: 'Bearer {{vault:MARKET_API_KEY}}' },
         timeoutMs: 4000,
         jsonPath: 'markets.CN.day_type',
         equals: 'trading',
