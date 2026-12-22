@@ -452,6 +452,174 @@ describe('@sage/harness-harnix', () => {
     expect(res.output).toContain('env=isolated-ok');
   });
 
+  it('honors permissionModeOverride=allow_all for ACP tools of kind other (e.g. MCP call_data_source_tool) and denies under readonly', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sage-acp-perm-'));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const scriptPath = join(dir, 'perm-acp.mjs');
+    await writeFile(
+      scriptPath,
+      [
+        "import readline from 'node:readline';",
+        'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
+        'let pendingPromptId = null;',
+        'rl.on("line", (line) => {',
+        '  if (!line.trim()) return;',
+        '  const msg = JSON.parse(line);',
+        '  if (msg.method === "initialize") {',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "perm-acp", version: "1.0.0" } } }) + "\\n");',
+        '  } else if (msg.method === "session/new") {',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "perm-1" } }) + "\\n");',
+        '  } else if (msg.method === "session/prompt") {',
+        '    pendingPromptId = msg.id;',
+        '    process.stdout.write(JSON.stringify({',
+        '      jsonrpc: "2.0",',
+        '      id: 99,',
+        '      method: "session/request_permission",',
+        '      params: {',
+        '        sessionId: "perm-1",',
+        '        toolCall: { toolCallId: "tc-ds-1", title: "call_data_source_tool", kind: "other" },',
+        '        options: [{ optionId: "allow-1", kind: "allow_once", name: "Allow" }, { optionId: "reject-1", kind: "reject_once", name: "Reject" }]',
+        '      }',
+        '    }) + "\\n");',
+        '  } else if (msg.id === 99 && msg.result) {',
+        '    const decision = msg.result.outcome?.outcome === "selected" ? msg.result.outcome.optionId : JSON.stringify(msg.result.outcome);',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "perm-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `perm=${decision}` } } } }) + "\\n");',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: pendingPromptId, result: { stopReason: "end_turn" } }) + "\\n");',
+        '  }',
+        '});',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const settings = normalizeHarnixSettings({
+      defaultKind: 'acp',
+      acp: {
+        defaultAgentId: 'perm',
+        maxConcurrentSessions: 1,
+        defaults: { readonlyOnly: true, onUnavailable: 'error' },
+        agents: {
+          perm: {
+            id: 'perm',
+            name: 'Perm ACP',
+            enabled: true,
+            command: process.execPath,
+            args: [scriptPath],
+            envPassthrough: [],
+            cwdPolicy: 'session',
+            initTimeoutMs: 5_000,
+            promptTimeoutMs: 5_000,
+            idleTimeoutMs: 60_000,
+            permission: {
+              mode: 'auto',
+              allowRead: true,
+              allowSearch: true,
+              allowFetch: true,
+              allowWrite: false,
+              allowExecute: false,
+            },
+          },
+        },
+      },
+    });
+
+    const allowAllHarness = new HarnixLiveHarness({
+      kind: 'acp',
+      settings,
+      acpAgentId: 'perm',
+      cwd: dir,
+      permissionModeOverride: 'allow_all',
+      turnInput: true,
+      transcript: [],
+    });
+    const allowedRes = await allowAllHarness.executeTurn(
+      { runId: 'run-allow', input: 'call datasource', turn: 1, skillRefs: [], remaining: { toolCalls: 4, tokens: 4000 } },
+      new AbortController().signal
+    );
+    expect(allowedRes.output).toBe('perm=allow-1');
+
+    const readonlyHarness = new HarnixLiveHarness({
+      kind: 'acp',
+      settings,
+      acpAgentId: 'perm',
+      cwd: dir,
+      permissionModeOverride: 'readonly',
+      turnInput: true,
+      transcript: [],
+    });
+    const deniedRes = await readonlyHarness.executeTurn(
+      { runId: 'run-deny', input: 'call datasource', turn: 1, skillRefs: [], remaining: { toolCalls: 4, tokens: 4000 } },
+      new AbortController().signal
+    );
+    expect(deniedRes.output).toBe('perm=reject-1');
+  });
+
+  it('surfaces ACP_AUTH_REQUIRED when ACP server rejects session/new and authenticate with -32000', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sage-acp-auth-'));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const scriptPath = join(dir, 'unauth-acp.mjs');
+    await writeFile(
+      scriptPath,
+      [
+        "import readline from 'node:readline';",
+        'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
+        'rl.on("line", (line) => {',
+        '  if (!line.trim()) return;',
+        '  const msg = JSON.parse(line);',
+        '  if (msg.method === "initialize") {',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, authMethods: [{ id: "login", type: "terminal", name: "Login" }], agentInfo: { name: "kimi-mock", version: "2.10.2" } } }) + "\\n");',
+        '  } else if (msg.method === "session/new" || msg.method === "authenticate") {',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "Authentication required" } }) + "\\n");',
+        '  }',
+        '});',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const settings = normalizeHarnixSettings({
+      defaultKind: 'acp',
+      acp: {
+        defaultAgentId: 'kimi',
+        maxConcurrentSessions: 1,
+        defaults: { readonlyOnly: false, onUnavailable: 'error' },
+        agents: {
+          kimi: {
+            id: 'kimi',
+            name: 'Kimi Mock',
+            enabled: true,
+            command: process.execPath,
+            args: [scriptPath],
+            envPassthrough: [],
+            cwdPolicy: 'session',
+            initTimeoutMs: 5_000,
+            promptTimeoutMs: 5_000,
+            idleTimeoutMs: 60_000,
+            permission: { mode: 'auto', allowRead: true, allowSearch: true, allowFetch: true, allowWrite: true, allowExecute: true },
+          },
+        },
+      },
+    });
+
+    const progress: LiveProviderProgressEvent[] = [];
+    const harness = new HarnixLiveHarness({
+      kind: 'acp',
+      settings,
+      acpAgentId: 'kimi',
+      cwd: dir,
+      permissionModeOverride: 'allow_all',
+      turnInput: true,
+      transcript: [],
+      onProgress: (ev) => { progress.push(ev); },
+    });
+
+    await expect(
+      harness.executeTurn(
+        { runId: 'run-unauth', input: 'hi', turn: 1, skillRefs: [], remaining: { toolCalls: 4, tokens: 4000 } },
+        new AbortController().signal
+      )
+    ).rejects.toThrow(/ACP_AUTH_REQUIRED.*Authentication required/i);
+    expect(progress.some((p) => p.kind === 'model.failed' && p.errorMessage.includes('ACP_AUTH_REQUIRED'))).toBe(true);
+  });
+
   it('wraps @harnix/tools-web into capability://web-tools/v1 bindings', async () => {
     const { createWebCapabilityTools, WEB_TOOLS_CAPABILITY_REF } = await import('./web-tools.js');
     const bindings = createWebCapabilityTools({

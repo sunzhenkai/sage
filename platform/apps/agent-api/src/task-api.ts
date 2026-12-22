@@ -18,11 +18,13 @@ import {
 import { RuntimeEnvResolveError, resolveAndFreezeTaskRuntimeEnv, type RuntimeEnvResolverStores } from './runtime-env-resolver.js';
 import { parseTaskRuntimeEnvInput } from './runtime-profiles-api.js';
 import {
-  RoutingUnavailableError, TargetClusterUnavailableError, TargetOverrideRejectedError, TaskRetryRejectedError, WorkflowStartOutcomeUnknownError
+  RoutingUnavailableError, TargetClusterUnavailableError, TargetOverrideRejectedError, TaskRetryRejectedError, WorkflowStartOutcomeUnknownError,
+  type TrustedRouteAuthorities
 } from '@sage/temporal-routing';
+import { buildAcpRouteAuthorities } from './acp-routing.js';
 
 export interface TaskControllerPort {
-  create(request: CreateTaskRequest, principal?: AuthenticatedPrincipal): Promise<TaskQueryResult>;
+  create(request: CreateTaskRequest, principal?: AuthenticatedPrincipal, correlation?: unknown, authorities?: TrustedRouteAuthorities): Promise<TaskQueryResult>;
   query(taskId: string): Promise<TaskQueryResult>;
   signal(taskId: string, kind: 'pause' | 'resume', controlId?: string, principal?: AuthenticatedPrincipal): Promise<TaskQueryResult>;
   cancel(taskId: string, controlId?: string, principal?: AuthenticatedPrincipal): Promise<TaskQueryResult>;
@@ -66,6 +68,7 @@ export interface TaskRouteOptions {
   readonly standaloneInputs?: StandaloneTaskInputStore;
   readonly packageInputs?: Pick<TaskPackageInputStore, 'getPackageInput'>;
   readonly runtimeEnvStores?: RuntimeEnvResolverStores;
+  readonly acpTaskQueues?: Readonly<Record<string, string>>;
 }
 
 function routingError(reply: FastifyReply, cause: unknown): FastifyReply | undefined {
@@ -281,13 +284,14 @@ export function registerTaskRoutes(app: FastifyInstance, controller: TaskControl
       const policy = snapshot.executionPolicy;
       const slice = rawSlice !== undefined || policy.maxTurns !== undefined || policy.maxToolCalls !== undefined || policy.maxTokens !== undefined || policy.timeoutMs !== undefined
         ? {
-            maxTurns: Math.min(rawSlice?.maxTurns ?? policy.maxTurns ?? 8, 24),
+            maxTurns: Math.min(rawSlice?.maxTurns ?? policy.maxTurns ?? 8, 64),
             maxToolCalls: Math.min(rawSlice?.maxToolCalls ?? policy.maxToolCalls ?? 16, 64),
             maxTokens: Math.min(rawSlice?.maxTokens ?? policy.maxTokens ?? DEFAULT_SLICE_MAX_TOKENS, MAX_SLICE_MAX_TOKENS),
-            timeoutMs: Math.min(rawSlice?.timeoutMs ?? policy.timeoutMs ?? 180_000, 600_000),
+            timeoutMs: Math.min(rawSlice?.timeoutMs ?? policy.timeoutMs ?? 180_000, 900_000),
           }
         : undefined;
-      const created = await controller.create({ taskId, inputRef, ...(slice ? { slice } : {}) }, principal);
+      const authorities = buildAcpRouteAuthorities(snapshot, options.acpTaskQueues);
+      const created = await controller.create({ taskId, inputRef, ...(slice ? { slice } : {}) }, principal, undefined, authorities);
       if (description && options.queryStore?.updateTaskDescription) {
         await options.queryStore.updateTaskDescription(tenantId, taskId, description);
       }

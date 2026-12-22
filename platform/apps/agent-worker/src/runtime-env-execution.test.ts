@@ -157,8 +157,12 @@ describe('S2 worker runtime-env execution', () => {
     const env = new MockActivityEnvironment();
     const result: AgentSliceResult = await env.run(activities.executeAgentSlice, input);
     expect(result.outcome).toBe('committed');
-    expect(capturedEnv).toEqual({ APP_STAGE: 'local', demo_token: 'demo-vault-secret-998877' });
     expect(capturedCwd).toBeDefined();
+    expect(capturedEnv).toEqual({
+      APP_STAGE: 'local',
+      demo_token: 'demo-vault-secret-998877',
+      TMPDIR: join(capturedCwd!, '.tmp'),
+    });
     expect(writtenOutputs).toHaveLength(1);
     const archivedText = Buffer.from(writtenOutputs[0]!.packageBytes!).toString('latin1');
     expect(archivedText).not.toContain('demo-vault-secret-998877');
@@ -1012,5 +1016,129 @@ describe('S2 worker runtime-env execution', () => {
     expect(sentMessages[1]?.message).toContain('glm-5.3-flash');
     expect(sentMessages[1]?.message).toContain('已完成 `2` 次工具调用（已调 `notify_send` 1 次）');
     expect(sentMessages[1]?.message).toContain('http://sage.lan/tasks/pkg-timeout-1');
+  });
+
+  it('isolates TMPDIR inside acpWorkDir and fails non-retryably with ACP_AUTH_REQUIRED + lifecycle alert on unauthenticated ACP error', async () => {
+    const secretBackend = new LocalAesGcmSecretBackend([randomBytes(32)]);
+    const sentMessages: Array<{ readonly title: string; readonly severity: string; readonly message: string }> = [];
+    const deliveries: Array<{ readonly status: string; readonly severity: string }> = [];
+    let observedTmpDir: string | undefined;
+    let observedCwd: string | undefined;
+    const commitStore: TaskCommitStore = {
+      claimSlice: async (): Promise<SliceClaim> => ({ status: 'claimed' }),
+      commitSlice: async () => undefined,
+      markEffectUnknown: async () => undefined,
+      markSliceFailed: async () => undefined,
+      cancelSlice: async () => undefined,
+    };
+
+    const activities = createAgentTaskActivities({
+      store: commitStore,
+      secretBackend,
+      inputResolver: { resolve: async () => 'Run scheduled acp task' },
+      instanceName: 'test-node',
+      publicUrl: 'http://sage.example.invalid',
+      notifications: {
+        getNotificationChannel: async (_t, id) =>
+          id === 'ops-notify'
+            ? {
+                tenantId: 'tenant-local',
+                id: 'ops-notify',
+                name: 'Ops Notify',
+                kind: 'hela',
+                config: { baseUrl: 'http://notify.example.invalid', apiKey: 'test-token' },
+                enabled: true,
+                createdAt: '2026-12-22T00:00:00Z',
+                updatedAt: '2026-12-22T00:00:00Z',
+              }
+            : undefined,
+        appendNotificationDelivery: async (tenantId, rec) => {
+          deliveries.push({ status: rec.status, severity: rec.severity });
+          return { tenantId, ...rec };
+        },
+      },
+      sendNotificationImpl: async (_ch, msg) => {
+        sentMessages.push({ title: msg.title, severity: msg.severity, message: msg.message });
+        return { ok: true, status: 'sent', httpStatus: 200, payloadPreview: msg.title };
+      },
+      standaloneInputReader: {
+        getStandaloneTaskInput: async (tenantId, taskId) => ({
+          tenantId,
+          taskId,
+          title: 'Scheduled ACP task',
+          prompt: 'Run scheduled acp task',
+          resolvedSnapshot: {
+            schemaVersion: 'RuntimeEnvSnapshot.v1',
+            harness: { kind: 'acp', acpAgentId: 'kimi' },
+            provider: {},
+            skillSlugs: [],
+            mcpServerIds: [],
+            vaultSecretNames: [],
+            notify: { channelIds: ['ops-notify'], onEvents: ['failed', 'timeout'], enableAgentTool: false, maxAgentAlerts: 5 },
+            capabilities: [],
+            envVars: {},
+            executionPolicy: { permissionMode: 'allow_all', timeoutMs: 600_000 },
+          },
+          createdAt: '2026-12-22T00:00:00Z',
+        }),
+      },
+      liveClientFactory: (_route, _mode, _max, _caps, _onProgress, _validate, harnixOptions) => {
+        observedCwd = harnixOptions?.cwd;
+        observedTmpDir = harnixOptions?.acpEnv?.TMPDIR;
+        expect(observedTmpDir).toBeDefined();
+        expect(observedCwd).toBeDefined();
+        expect(observedTmpDir!.startsWith(`${observedCwd!}/`)).toBe(true);
+        expect(existsSync(observedTmpDir!)).toBe(true);
+        return {
+          run: () => ({
+            events: (async function* () {
+              // no-op
+            })(),
+            result: Promise.resolve({
+              status: 'failed' as const,
+              usage: { turns: 1, toolCalls: 0, tokens: 0 },
+              error: {
+                code: 'HARNESS_FAILURE',
+                message: 'ACP_AUTH_REQUIRED: JSON-RPC -32000 Authentication required',
+                retryable: true,
+              },
+            }),
+            cancel: () => undefined,
+          }),
+        } as unknown as ReturnType<typeof createLivePackageAgentClient>;
+      },
+    });
+
+    const env = new MockActivityEnvironment();
+    const input: ExecuteAgentSliceInput = {
+      schemaVersion: '1',
+      taskType: 'sage.agent-task.v1',
+      taskId: 'adhoc-kimi-unauth-1',
+      tenantId: 'tenant-local',
+      workflowId: 'wf-kimi-unauth-1',
+      targetId: 'sage-local-acp-kimi',
+      attempt: 1,
+      sliceNumber: 1,
+      inputRef: 'task-input://standalone/tenant-local/adhoc-kimi-unauth-1',
+      limits: { maxTurns: 32, maxToolCalls: 64, maxTokens: 1_000_000, timeoutMs: 600_000 },
+    };
+
+    let caught: unknown;
+    try {
+      await env.run(activities.executeAgentSlice, input);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeDefined();
+    expect((caught as { type?: string; nonRetryable?: boolean }).type).toBe('ACP_AUTH_REQUIRED');
+    expect((caught as { nonRetryable?: boolean }).nonRetryable).toBe(true);
+    // TMPDIR and acpWorkDir must be cleaned up on failure
+    expect(observedCwd).toBeDefined();
+    expect(existsSync(observedCwd!)).toBe(false);
+    // Lifecycle critical alert fired immediately
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0]).toMatchObject({ severity: 'critical' });
+    expect(sentMessages[0]?.message).toContain('ACP_AUTH_REQUIRED');
+    expect(deliveries).toEqual([{ status: 'sent', severity: 'critical' }]);
   });
 });

@@ -11,8 +11,8 @@ interface AgentTaskActivities {
   recordProjection(projection: TaskProjectionSeed): Promise<void>;
 }
 const { executeAgentSlice } = proxyActivities<Pick<AgentTaskActivities, 'executeAgentSlice'>>({
-  // startToClose 放宽以容纳 live provider 真实推理（单轮可分钟级）；echo 执行毫秒级完成不受影响。
-  startToCloseTimeout: '5 minutes', scheduleToCloseTimeout: '6 minutes', heartbeatTimeout: '10 seconds',
+  // startToClose 放宽至 15 分钟以容纳多源采集与 ACP 长任务；实际超时仍由各任务 input.limits.timeoutMs + heartbeat 管控。
+  startToCloseTimeout: '15 minutes', scheduleToCloseTimeout: '16 minutes', heartbeatTimeout: '10 seconds',
   cancellationType: ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
   retry: { initialInterval: '100 milliseconds', backoffCoefficient: 2, maximumInterval: '2 seconds', maximumAttempts: 5 }
 });

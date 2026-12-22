@@ -56,12 +56,12 @@ export const DEFAULT_SLICE_MAX_TOKENS = 1_000_000;
 export const MAX_SLICE_MAX_TOKENS = 10_000_000;
 
 export const TaskSliceLimitsSchema = Type.Object({
-  maxTurns: Type.Integer({ minimum: 1, maximum: 24 }),
+  maxTurns: Type.Integer({ minimum: 1, maximum: 64 }),
   maxToolCalls: Type.Integer({ minimum: 0, maximum: 64 }),
   // 整次运行累计 input + output 总 token 预算上限（单轮输出仍由 worker 独立封顶）。
   maxTokens: Type.Integer({ minimum: 1, maximum: MAX_SLICE_MAX_TOKENS }),
-  // 上限对齐 live provider 真实推理（活动 startToClose 5 分钟 + 重试余量）；echo 执行毫秒级完成不受影响。
-  timeoutMs: Type.Integer({ minimum: 100, maximum: 600_000 })
+  // 上限对齐 live provider / ACP 多源采集长任务（活动 startToClose 15 分钟）；echo 执行毫秒级完成不受影响。
+  timeoutMs: Type.Integer({ minimum: 100, maximum: 900_000 })
 }, { additionalProperties: false, $id: 'TaskSliceLimits.v1' });
 export type TaskSliceLimits = Static<typeof TaskSliceLimitsSchema>;
 

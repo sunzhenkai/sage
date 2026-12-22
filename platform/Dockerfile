@@ -25,6 +25,18 @@ CMD ["node", "apps/agent-api/dist/runtime.js"]
 FROM runtime AS agent-worker
 CMD ["node", "apps/agent-worker/dist/runtime.js"]
 
+FROM runtime AS agent-worker-kimi
+ARG KIMI_VERSION=2.10.2
+ENV KIMI_CODE_HOME=/var/lib/sage-kimi
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl jq python3 \
+  && rm -rf /var/lib/apt/lists/* \
+  && mkdir -p "${KIMI_CODE_HOME}" \
+  && curl -fsSL https://code.kimi.com/kimi-code/install.sh \
+    | KIMI_VERSION="${KIMI_VERSION}" KIMI_INSTALL_DIR=/usr/local KIMI_CODE_HOME="${KIMI_CODE_HOME}" KIMI_NO_MODIFY_PATH=1 bash \
+  && kimi --version
+CMD ["node", "apps/agent-worker/dist/runtime.js"]
+
 FROM build AS agent-web-build
 RUN pnpm --filter @sage/agent-web build
 

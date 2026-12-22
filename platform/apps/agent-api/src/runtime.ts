@@ -50,6 +50,7 @@ import { createRunOutputArtifactResolver } from './run-output-resolver.js';
 import { ApiStatsCollector } from './api-stats/collector.js';
 import { registerApiStatsRoutes } from './api-stats/routes.js';
 import { PostgresApiStatsStore } from './api-stats/store.js';
+import { acpTargetIdFor, parseAcpTaskQueues } from './acp-routing.js';
 
 export interface ApiRuntimeConfig {
   readonly deploymentMode: 'local';
@@ -62,6 +63,8 @@ export interface ApiRuntimeConfig {
   readonly host: string;
   readonly port: number;
   readonly principal: AuthenticatedPrincipal;
+  /** 可选：ACP Agent 专属队列映射（源自 SAGE_ACP_TASK_QUEUES）。 */
+  readonly acpTaskQueues?: Readonly<Record<string, string>>;
   /** 可注入的受信 env 视图（测试用）；缺省读 process.env。 */
   readonly secretEnv?: Record<string, string | undefined>;
 }
@@ -86,6 +89,7 @@ export function readApiRuntimeConfig(): ApiRuntimeConfig {
     temporalAddress: env('SAGE_TEMPORAL_ADDRESS', '127.0.0.1:17233'),
     host: env('SAGE_HTTP_HOST', '0.0.0.0'),
     port: Number(env('SAGE_HTTP_PORT', '9610')),
+    acpTaskQueues: parseAcpTaskQueues(process.env.SAGE_ACP_TASK_QUEUES),
     principal: {
       authenticationId, principalId: 'local-dev-principal', tenantId,
       roles: ['chat-task-promoter', 'task-operator', 'provider-catalog-admin']
@@ -114,18 +118,31 @@ function localBundle(config: ApiRuntimeConfig) {
   const source = createDevRegistryBundle(`registry-local-${Date.now()}`);
   const sourceTarget = source.targets.find((target) => target.targetId === 'sage-dev-us');
   if (!sourceTarget) throw new Error('LOCAL_TEMPORAL_TARGET_NOT_FOUND');
-  const target = {
+  const defaultTarget = {
     ...sourceTarget,
     endpoint: config.temporalAddress,
     namespace: TASK_NAMESPACE,
     taskQueue: TASK_QUEUE,
     allowedTenantIds: [config.tenantId],
-    isolationKey: 'sage-dev-local-namespace-queue'
+    isolationKey: 'sage-dev-local-namespace-queue',
+    priority: 100,
+    fallbackRank: 0,
   };
+  const acpTargets = Object.entries(config.acpTaskQueues ?? {}).map(([agentId, taskQueue], idx) => ({
+    ...defaultTarget,
+    targetId: acpTargetIdFor(agentId),
+    version: `sage-local-acp-${agentId}-v1`,
+    taskQueue,
+    isolationKey: `sage-dev-local-acp-${agentId}`,
+    priority: 10,
+    fallbackRank: idx + 1,
+  }));
+  const targets = [defaultTarget, ...acpTargets];
+  const targetIds = targets.map((t) => t.targetId);
   return publishDevRegistry({
     ...source,
-    targets: [target],
-    taskTypes: source.taskTypes.map((taskType) => ({ ...taskType, targetIds: [target.targetId] }))
+    targets,
+    taskTypes: source.taskTypes.map((taskType) => ({ ...taskType, targetIds }))
   });
 }
 
@@ -249,6 +266,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
       standaloneInputs: tasks,
       packageInputs: tasks,
       runtimeEnvStores,
+      ...(config.acpTaskQueues ? { acpTaskQueues: config.acpTaskQueues } : {}),
     });
     // 投影巡检：修复缺失投影，并回收长期未续租的认领。0 表示关闭。
     const reconcileIntervalMs = Number(process.env.SAGE_TASK_RECONCILE_INTERVAL_MS ?? 60_000);
@@ -308,6 +326,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
       snapshotConnector: buildSnapshotEgressConnector(process.env[SNAPSHOT_EGRESS_ALLOWLIST_ENV]),
       runtimeEnvStores,
       taskDescriptions: tasks,
+      ...(config.acpTaskQueues ? { acpTaskQueues: config.acpTaskQueues } : {}),
     });
     // service token 只用于 MCP 外部入口与 dispatcher 内部解析端点。
     // schedules 管理链路是 web→server：当前复用固定开发 principal，后续由用户登录/鉴权接管。
@@ -380,6 +399,10 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
     registerScheduleDispatchRunRoute(app, {
       controller,
       principal: config.principal,
+      tenantId: config.tenantId,
+      packageInputs: tasks,
+      standaloneInputs: tasks,
+      ...(config.acpTaskQueues ? { acpTaskQueues: config.acpTaskQueues } : {}),
       ...(scheduleDispatchToken === undefined ? {} : { serviceToken: scheduleDispatchToken })
     });
 

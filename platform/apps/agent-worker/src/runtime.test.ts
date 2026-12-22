@@ -139,6 +139,34 @@ describe('worker runtime secret master key fail-fast', () => {
     expect(readWorkerRuntimeConfig()).toMatchObject({ executionMode: 'kernel', lifecycleOwner: 'canonical' });
   });
 
+  it('reads custom SAGE_TASK_QUEUE and SAGE_MAX_CONCURRENT_ACTIVITIES with fail-fast validation', async () => {
+    const prevQueue = process.env.SAGE_TASK_QUEUE;
+    const prevConc = process.env.SAGE_MAX_CONCURRENT_ACTIVITIES;
+    const prevMode = process.env.SAGE_DEPLOYMENT_MODE;
+    try {
+      process.env.SAGE_DEPLOYMENT_MODE = 'local';
+      delete process.env.SAGE_TASK_QUEUE;
+      delete process.env.SAGE_MAX_CONCURRENT_ACTIVITIES;
+      const { readWorkerRuntimeConfig } = await import('./runtime.js');
+      expect(readWorkerRuntimeConfig().taskQueue).toBe('sage-agent-task-v1');
+      expect(readWorkerRuntimeConfig().maxConcurrentActivities).toBeUndefined();
+
+      process.env.SAGE_TASK_QUEUE = 'sage-agent-task-kimi-v1';
+      process.env.SAGE_MAX_CONCURRENT_ACTIVITIES = '2';
+      expect(readWorkerRuntimeConfig()).toMatchObject({
+        taskQueue: 'sage-agent-task-kimi-v1',
+        maxConcurrentActivities: 2,
+      });
+
+      process.env.SAGE_MAX_CONCURRENT_ACTIVITIES = '0';
+      expect(() => readWorkerRuntimeConfig()).toThrow('INVALID_RUNTIME_CONFIG:SAGE_MAX_CONCURRENT_ACTIVITIES');
+    } finally {
+      if (prevQueue === undefined) delete process.env.SAGE_TASK_QUEUE; else process.env.SAGE_TASK_QUEUE = prevQueue;
+      if (prevConc === undefined) delete process.env.SAGE_MAX_CONCURRENT_ACTIVITIES; else process.env.SAGE_MAX_CONCURRENT_ACTIVITIES = prevConc;
+      if (prevMode === undefined) delete process.env.SAGE_DEPLOYMENT_MODE; else process.env.SAGE_DEPLOYMENT_MODE = prevMode;
+    }
+  });
+
 describe('PackageTaskInputResolver', () => {
   function fakeTaskStore(record: { assembledInput: string } | undefined) {
     return { getPackageInput: async () => record } as unknown as Pick<PostgresTaskStore, 'getPackageInput'>;

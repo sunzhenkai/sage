@@ -628,6 +628,11 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
 
         // 解密本次快照显式授权的 Vault 凭据，并全量注册进 SecretScrubber 动态脱敏。
         const acpEnv: Record<string, string> = { ...(runtimeSnapshot?.envVars ?? {}) };
+        if (effectiveHarnessKind === 'acp' && acpWorkDir !== undefined && acpEnv['TMPDIR'] === undefined) {
+          const acpTmpDir = join(acpWorkDir, '.tmp');
+          await mkdir(acpTmpDir, { recursive: true });
+          acpEnv['TMPDIR'] = acpTmpDir;
+        }
         if (runtimeSnapshot && runtimeSnapshot.vaultSecretNames.length > 0) {
           if (options.vaultSecrets === undefined || options.secretBackend === undefined) {
             throw ApplicationFailure.nonRetryable('VAULT_SECRET_UNAVAILABLE: vault secret store or backend is unavailable', 'VAULT_SECRET_UNAVAILABLE');
@@ -773,24 +778,30 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
         if (outcome.status !== 'succeeded' && outcome.status !== 'paused') {
           const failure = (outcome as { readonly error?: { readonly code?: string; readonly message?: string; readonly retryable?: boolean } }).error;
           const summary = failure?.message ? boundedText(scrubber.scrub(failure.message), 500) : '';
-          const errorCode = failure?.code ?? `AGENT_SLICE_${outcome.status.toUpperCase()}`;
+          const isAcpAuthFailure =
+            effectiveHarnessKind === 'acp' &&
+            /ACP_AUTH_REQUIRED|auth(?:entication)?\s*required|auth readiness probe failed|no model configured|complete onboarding via \/login/i.test(summary);
+          const errorCode = isAcpAuthFailure
+            ? 'ACP_AUTH_REQUIRED'
+            : (failure?.code ?? `AGENT_SLICE_${outcome.status.toUpperCase()}`);
           process.stderr.write(`agent slice outcome ${outcome.status} for ${input.taskId}: ${summary || 'no error detail'}\n`);
           livePackageLogDetail = {
             outcome: 'failed',
             errorCode,
             ...(summary.length > 0 ? { message: summary } : {}),
             stage: 'execution',
+            retryable: isAcpAuthFailure ? false : failure?.retryable !== false,
             deliveryAttempt: info.attempt,
             turns: outcome.usage.turns,
             toolCalls: outcome.usage.toolCalls,
             tokens: outcome.usage.tokens,
             durationMs: now().getTime() - sliceStartedAt
           };
-          if (failure?.retryable === false) {
-            throw ApplicationFailure.nonRetryable(
-              summary.length > 0 ? `${errorCode}: ${summary}` : errorCode,
-              errorCode
-            );
+          if (isAcpAuthFailure || failure?.retryable === false) {
+            const msg = summary.length > 0
+              ? (summary.startsWith(`${errorCode}:`) ? summary : `${errorCode}: ${summary}`)
+              : errorCode;
+            throw ApplicationFailure.nonRetryable(msg, errorCode);
           }
           throw new Error(summary.length > 0 ? `AGENT_SLICE_${outcome.status.toUpperCase()}: ${summary}` : `AGENT_SLICE_${outcome.status.toUpperCase()}`);
         }

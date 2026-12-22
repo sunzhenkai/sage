@@ -405,7 +405,12 @@ export class TrustedMultiTargetTaskController {
   constructor(options: TrustedMultiTargetTaskControllerOptions) { this.#options = options; this.#now = options.now ?? (() => new Date()); }
   workflowId(taskId: string): string { return workflowIdFor(this.#options.tenantId, taskId); }
 
-  async create(request: CreateTaskRequest, _principal?:unknown, correlation?:TaskCreateCorrelation): Promise<TaskQueryResult> {
+  async create(
+    request: CreateTaskRequest,
+    _principal?: unknown,
+    correlation?: TaskCreateCorrelation,
+    authorities?: TrustedRouteAuthorities
+  ): Promise<TaskQueryResult> {
     const existing = await this.#options.routingStore.getTaskRouting(this.#options.tenantId, request.taskId);
     if (existing) {
       this.#assertRequestMatchesEnvelope(existing, request, correlation);
@@ -416,7 +421,7 @@ export class TrustedMultiTargetTaskController {
     try {
       routed = await this.#options.router.route({ taskId: request.taskId, taskType, tenantId: this.#options.tenantId,
         actorId: this.#options.actorId, contextId: this.#options.contextId, environment: this.#options.environment,
-        region: this.#options.region, residency: this.#options.residency });
+        region: this.#options.region, residency: this.#options.residency }, authorities);
     } catch (cause) {
       if (cause instanceof RoutingUnavailableError) await this.#options.routingStore.recordRoutingRejection(cause.decision);
       throw cause;

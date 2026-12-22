@@ -366,16 +366,20 @@ export class HarnixLiveHarness implements HarnessPort {
 
     const onPermission =
       this.#kind === 'acp'
-        ? createPolicyPermissionHandler(
-            acpEntryPermission ?? {
-              allowRead: true,
-              allowSearch: true,
-              allowFetch: true,
-              allowWrite: false,
-              allowExecute: false,
-              readonlyOnly: true,
-            }
-          )
+        ? this.#permissionModeOverride === 'allow_all'
+          ? createPermissionHandlerForMode('allow_all')
+          : this.#permissionModeOverride === 'deny_all'
+            ? createPermissionHandlerForMode('deny_all')
+            : createPolicyPermissionHandler(
+                acpEntryPermission ?? {
+                  allowRead: true,
+                  allowSearch: true,
+                  allowFetch: true,
+                  allowWrite: false,
+                  allowExecute: false,
+                  readonlyOnly: true,
+                }
+              )
         : createPermissionHandlerForMode(this.#permissionModeOverride ?? this.#settings[this.#kind].permissionMode);
 
     const historyMessages = this.#turnInput
@@ -429,7 +433,7 @@ export class HarnixLiveHarness implements HarnessPort {
     try {
       const limitsMaxTurns =
         this.#kind === 'acp'
-          ? 16
+          ? Math.max(1, Math.min(64, request.remaining.toolCalls + 1))
           : Math.max(1, Math.min(this.#settings[this.#kind].maxTurns, Math.max(1, request.remaining.toolCalls + 1)));
       const result = await harness.run(
         {
@@ -503,14 +507,27 @@ export class HarnixLiveHarness implements HarnessPort {
         ...(result.stopReason === 'paused' ? { pause: true } : {}),
       };
     } catch (cause) {
+      const rpcCode = cause instanceof HarnixError && cause.details !== undefined
+        ? (cause.details as { readonly rpcCode?: unknown }).rpcCode
+        : undefined;
+      const rawMsg = cause instanceof Error ? cause.message : String(cause);
+      const isAcpAuthError =
+        this.#kind === 'acp' &&
+        (rpcCode === -32000 || /auth(?:entication)?\s*required|auth readiness probe failed|no model configured|complete onboarding via \/login/i.test(rawMsg));
+      const errorMessage = isAcpAuthError && !rawMsg.includes('ACP_AUTH_REQUIRED')
+        ? `ACP_AUTH_REQUIRED: ${rawMsg}`
+        : rawMsg;
       await this.#emitProgress({
         kind: 'model.failed',
         turn: request.turn,
         modelId: this.#route?.modelId ?? this.#acpAgentId ?? 'acp',
         adapterKind: this.#route?.adapterKind ?? 'acp',
         durationMs: Date.now() - startedAt,
-        errorMessage: cause instanceof Error ? cause.message : String(cause),
+        errorMessage,
       });
+      if (isAcpAuthError) {
+        throw new Error(errorMessage, { cause });
+      }
       throw cause;
     } finally {
       if (shouldCloseAfterRun && harness.close !== undefined) {

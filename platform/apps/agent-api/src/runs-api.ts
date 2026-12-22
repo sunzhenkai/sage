@@ -23,6 +23,7 @@ import type { TaskControllerPort } from './task-api.js';
 import type { AppStatusLookup } from './app-status.js';
 import { RuntimeEnvResolveError, resolveAndFreezeTaskRuntimeEnv, type RuntimeEnvResolverStores } from './runtime-env-resolver.js';
 import { parseTaskRuntimeEnvInput } from './runtime-profiles-api.js';
+import { buildAcpRouteAuthorities } from './acp-routing.js';
 
 export interface RunsPrincipalAuthenticator {
   authenticateRequest?(request: FastifyRequest): Promise<AuthenticatedPrincipal | undefined> | AuthenticatedPrincipal | undefined;
@@ -61,6 +62,7 @@ export interface RegisterPackageRunsRoutesOptions {
   readonly snapshotConnector?: ControlledEgressConnectorPort;
   readonly runtimeEnvStores?: RuntimeEnvResolverStores;
   readonly taskDescriptions?: Pick<TaskProjectionQueryStore, 'updateTaskDescription'>;
+  readonly acpTaskQueues?: Readonly<Record<string, string>>;
   readonly now?: () => Date;
 }
 
@@ -352,12 +354,13 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
           const slice = baseSlice === undefined && !hasPolicyLimits
             ? undefined
             : {
-                maxTurns: Math.min(policy?.maxTurns ?? baseSlice?.maxTurns ?? 8, 24),
+                maxTurns: Math.min(policy?.maxTurns ?? baseSlice?.maxTurns ?? 8, 64),
                 maxToolCalls: Math.min(policy?.maxToolCalls ?? baseSlice?.maxToolCalls ?? 16, 64),
                 maxTokens: Math.min(policy?.maxTokens ?? baseSlice?.maxTokens ?? DEFAULT_SLICE_MAX_TOKENS, MAX_SLICE_MAX_TOKENS),
                 timeoutMs: Math.min(policy?.timeoutMs ?? baseSlice?.timeoutMs ?? 60_000, PACKAGE_SLICE_TIMEOUT_CAP_MS),
               };
-          await options.controller.create({ taskId, inputRef, ...(slice === undefined ? {} : { slice }) }, principal);
+          const authorities = buildAcpRouteAuthorities(resolvedRuntimeEnv, options.acpTaskQueues);
+          await options.controller.create({ taskId, inputRef, ...(slice === undefined ? {} : { slice }) }, principal, undefined, authorities);
           const trimmedDescription = request.body.description?.trim();
           if (trimmedDescription && options.taskDescriptions?.updateTaskDescription) {
             await options.taskDescriptions.updateTaskDescription(options.tenantId, taskId, trimmedDescription);
@@ -413,8 +416,8 @@ function rejectedRunFields(body: unknown): string[] {
   return rejected;
 }
 
-/** 包运行 slice 预算来自 manifest budgets；缺省回退 controller 默认，超时上限对齐活动 startToClose（5 分钟）。 */
-const PACKAGE_SLICE_TIMEOUT_CAP_MS = 300_000;
+/** 包运行 slice 预算来自 manifest budgets；缺省回退 controller 默认，超时上限对齐活动 startToClose（15 分钟）。 */
+const PACKAGE_SLICE_TIMEOUT_CAP_MS = 900_000;
 const RUNTIME_TOOL_CAPABILITY_REFS = new Set<string>([
   'capability://net-probe-readonly/v1',
   'capability://ssh-readonly-inspect/v1',
@@ -424,7 +427,7 @@ function packageRunSliceLimits(budgets?: PackageRunManifestSummary['budgets'], c
   const hasRuntimeCapability = (capabilityRefs ?? []).some((ref) => RUNTIME_TOOL_CAPABILITY_REFS.has(ref));
   if (budgets === undefined && !hasRuntimeCapability) return undefined;
   return {
-    maxTurns: budgets?.maxTurns !== undefined ? Math.min(budgets.maxTurns, 24) : (hasRuntimeCapability ? 12 : 1),
+    maxTurns: budgets?.maxTurns !== undefined ? Math.min(budgets.maxTurns, 64) : (hasRuntimeCapability ? 12 : 1),
     maxToolCalls: Math.min(budgets?.maxToolCalls ?? (hasRuntimeCapability ? 32 : 4), 64),
     // 整次运行累计 input + output 总 token 预算（默认 1M，平台上限 10M）。
     maxTokens: Math.min(budgets?.maxTokens ?? DEFAULT_SLICE_MAX_TOKENS, MAX_SLICE_MAX_TOKENS),

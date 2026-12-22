@@ -44,6 +44,8 @@ export interface WorkerRuntimeConfig {
   readonly tenantId: string;
   readonly postgresUrl: string;
   readonly temporalAddress: string;
+  readonly taskQueue: string;
+  readonly maxConcurrentActivities?: number;
   readonly host: string;
   readonly port: number;
 }
@@ -54,15 +56,28 @@ const env = (name: string, fallback?: string): string => {
   return value;
 };
 
+function readOptionalPositiveInt(name: string): number | undefined {
+  const raw = process.env[name]?.trim();
+  if (!raw) return undefined;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`INVALID_RUNTIME_CONFIG:${name}: must be a positive integer`);
+  }
+  return parsed;
+}
+
 export function readWorkerRuntimeConfig(): WorkerRuntimeConfig {
   if (process.env.SAGE_DEPLOYMENT_MODE !== 'local') throw new Error('LOCAL_RUNTIME_REQUIRES_SAGE_DEPLOYMENT_MODE_LOCAL');
   const featureConfig = parseAgentExecutionFeatureConfig();
   const modeDecision = selectAgentExecutionMode({ config: featureConfig, tenantId: env('SAGE_TENANT_ID', 'tenant-local'), workload: 'durable-task' });
   const executionMode = modeDecision.mode;
+  const maxConcurrentActivities = readOptionalPositiveInt('SAGE_MAX_CONCURRENT_ACTIVITIES');
   return {
     deploymentMode: 'local', executionMode, lifecycleOwner: modeDecision.lifecycleOwner, executionModeAudit: modeDecision.audit, tenantId: env('SAGE_TENANT_ID', 'tenant-local'),
     postgresUrl: env('SAGE_POSTGRES_URL', 'postgres://sage:sage-local-only@127.0.0.1:15432/sage'),
     temporalAddress: env('SAGE_TEMPORAL_ADDRESS', '127.0.0.1:17233'),
+    taskQueue: env('SAGE_TASK_QUEUE', TASK_QUEUE),
+    ...(maxConcurrentActivities === undefined ? {} : { maxConcurrentActivities }),
     host: env('SAGE_HEALTH_HOST', '0.0.0.0'), port: Number(env('SAGE_HEALTH_PORT', '9611'))
   };
 }
@@ -258,7 +273,8 @@ export async function createWorkerRuntime(config = readWorkerRuntimeConfig()): P
       return { tools, executeTool };
     };
     worker = await Worker.create({
-      connection: native, namespace: TASK_NAMESPACE, taskQueue: TASK_QUEUE, workflowBundle,
+      connection: native, namespace: TASK_NAMESPACE, taskQueue: config.taskQueue, workflowBundle,
+      ...(config.maxConcurrentActivities === undefined ? {} : { maxConcurrentActivityTaskExecutions: config.maxConcurrentActivities }),
       activities: createAgentTaskActivities({
         settingsStore: tasks,
         providerConnections: tasks,
@@ -377,7 +393,7 @@ export async function createWorkerRuntime(config = readWorkerRuntimeConfig()): P
         return send(json(503, { status: 'not_ready', worker: { runState: status.runState, workflowPollerState: status.workflowPollerState, activityPollerState: status.activityPollerState }, ...(dispatcher === undefined ? {} : { dispatcher: { runState: dispatcherStatus!.runState, workflowPollerState: dispatcherStatus!.workflowPollerState, activityPollerState: dispatcherStatus!.activityPollerState } }), secretBackend: { mode: secretBackendMode } }));
       }
       void Promise.all([chat.getSession(config.tenantId, 'health-sentinel'), tasks.listTaskViews(config.tenantId, { limit: 1 })])
-        .then(() => send(json(200, { status: 'ready', namespace: TASK_NAMESPACE, taskQueue: TASK_QUEUE, secretBackend: { mode: secretBackendMode }, worker: { runState: status.runState, workflowPollerState: status.workflowPollerState, activityPollerState: status.activityPollerState } })))
+        .then(() => send(json(200, { status: 'ready', namespace: TASK_NAMESPACE, taskQueue: config.taskQueue, ...(config.maxConcurrentActivities === undefined ? {} : { maxConcurrentActivities: config.maxConcurrentActivities }), secretBackend: { mode: secretBackendMode }, worker: { runState: status.runState, workflowPollerState: status.workflowPollerState, activityPollerState: status.activityPollerState } })))
         .catch(() => send(json(503, { status: 'not_ready', dependencies: ['postgres'], secretBackend: { mode: secretBackendMode } })));
     });
     const runningPromise = subject.run();

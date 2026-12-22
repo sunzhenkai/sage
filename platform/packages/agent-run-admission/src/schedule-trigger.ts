@@ -134,7 +134,7 @@ export class ScheduleTriggerAdmissionError extends Error {
   constructor(readonly code: string, detail: string) { super(`${code}: ${detail}`); this.name = 'ScheduleTriggerAdmissionError'; }
 }
 
-const SLICE_TIMEOUT_CAP_MS = 300_000;
+const SLICE_TIMEOUT_CAP_MS = 900_000;
 const RUNTIME_TOOL_CAPABILITY_REFS = new Set<string>([
   'capability://net-probe-readonly/v1',
   'capability://ssh-readonly-inspect/v1',
@@ -149,12 +149,12 @@ export const scheduleSliceLimits = (
   const hasRuntimeCapability = (capabilityRefs ?? []).some((ref) => RUNTIME_TOOL_CAPABILITY_REFS.has(ref));
   const hasPolicyLimits = policy !== undefined && (policy.maxTurns !== undefined || policy.maxToolCalls !== undefined || policy.maxTokens !== undefined || policy.timeoutMs !== undefined);
   if (budgets === undefined && !hasRuntimeCapability && !hasPolicyLimits) return undefined;
-  const baseTurns = budgets?.maxTurns !== undefined ? Math.min(budgets.maxTurns, 24) : (hasRuntimeCapability ? 12 : (hasPolicyLimits ? 8 : 1));
+  const baseTurns = budgets?.maxTurns !== undefined ? Math.min(budgets.maxTurns, 64) : (hasRuntimeCapability ? 12 : (hasPolicyLimits ? 8 : 1));
   const baseToolCalls = budgets?.maxToolCalls ?? (hasRuntimeCapability ? 32 : (hasPolicyLimits ? 16 : 4));
   const baseTokens = budgets?.maxTokens ?? DEFAULT_PACKAGE_MAX_TOKENS;
   const baseTimeoutMs = budgets?.maxDurationMs ?? (hasPolicyLimits ? 60_000 : 10_000);
   return {
-    maxTurns: Math.min(policy?.maxTurns ?? baseTurns, 24),
+    maxTurns: Math.min(policy?.maxTurns ?? baseTurns, 64),
     maxToolCalls: Math.min(policy?.maxToolCalls ?? baseToolCalls, 64),
     maxTokens: Math.min(policy?.maxTokens ?? baseTokens, MAX_PACKAGE_MAX_TOKENS),
     timeoutMs: Math.min(policy?.timeoutMs ?? baseTimeoutMs, SLICE_TIMEOUT_CAP_MS)

@@ -1,25 +1,38 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { Value } from 'typebox/value';
 import type { AuthenticatedPrincipal } from '@sage/app-contracts';
-import { CreateTaskRequestSchema, type CreateTaskRequest, type TaskQueryResult } from '@sage/task-domain';
+import {
+  CreateTaskRequestSchema,
+  type CreateTaskRequest,
+  type ResolvedRuntimeEnvSnapshot,
+  type StandaloneTaskInputStore,
+  type TaskPackageInputStore,
+  type TaskQueryResult
+} from '@sage/task-domain';
 import {
   RoutingUnavailableError,
   TargetClusterUnavailableError,
   TargetOverrideRejectedError,
-  WorkflowStartOutcomeUnknownError
+  WorkflowStartOutcomeUnknownError,
+  type TrustedRouteAuthorities
 } from '@sage/temporal-routing';
 import type { ServiceTokenAuthenticator } from './service-token.js';
+import { buildAcpRouteAuthorities } from './acp-routing.js';
 
 export const SCHEDULE_DISPATCH_RUNS_PATH = '/internal/schedule-dispatch/runs' as const;
 
 export interface ScheduleDispatchRunController {
-  create(request: CreateTaskRequest, principal?: AuthenticatedPrincipal): Promise<TaskQueryResult>;
+  create(request: CreateTaskRequest, principal?: AuthenticatedPrincipal, correlation?: unknown, authorities?: TrustedRouteAuthorities): Promise<TaskQueryResult>;
 }
 
 export interface RegisterScheduleDispatchRunRouteOptions {
   readonly controller: ScheduleDispatchRunController;
   readonly principal: AuthenticatedPrincipal;
   readonly serviceToken?: Pick<ServiceTokenAuthenticator, 'verify'>;
+  readonly tenantId?: string;
+  readonly packageInputs?: Pick<TaskPackageInputStore, 'getPackageInput'>;
+  readonly standaloneInputs?: Pick<StandaloneTaskInputStore, 'getStandaloneTaskInput'>;
+  readonly acpTaskQueues?: Readonly<Record<string, string>>;
 }
 
 const allowedBodyKeys = new Set(['taskId', 'inputRef', 'slice']);
@@ -88,7 +101,31 @@ export function registerScheduleDispatchRunRoute(app: FastifyInstance, options: 
       });
     }
     try {
-      const result = await options.controller.create(parsed, options.principal);
+      let runtimeEnv: ResolvedRuntimeEnvSnapshot | undefined;
+      if (options.acpTaskQueues !== undefined && Object.keys(options.acpTaskQueues).length > 0) {
+        const tenantId = options.tenantId ?? options.principal.tenantId;
+        const pkgMatch = /^task-input:\/\/package\/([^/]+)\/([^/]+)$/.exec(parsed.inputRef);
+        if (pkgMatch && options.packageInputs !== undefined) {
+          const refTenant = decodeURIComponent(pkgMatch[1]!);
+          const refTaskId = decodeURIComponent(pkgMatch[2]!);
+          if (refTenant === tenantId) {
+            const pkg = await options.packageInputs.getPackageInput(tenantId, refTaskId).catch(() => undefined);
+            runtimeEnv = pkg?.resolvedRuntimeEnv;
+          }
+        } else {
+          const saMatch = /^task-input:\/\/standalone\/([^/]+)\/([^/]+)$/.exec(parsed.inputRef);
+          if (saMatch && options.standaloneInputs !== undefined) {
+            const refTenant = decodeURIComponent(saMatch[1]!);
+            const refTaskId = decodeURIComponent(saMatch[2]!);
+            if (refTenant === tenantId) {
+              const sa = await options.standaloneInputs.getStandaloneTaskInput(tenantId, refTaskId).catch(() => undefined);
+              runtimeEnv = sa?.resolvedSnapshot;
+            }
+          }
+        }
+      }
+      const authorities = buildAcpRouteAuthorities(runtimeEnv, options.acpTaskQueues);
+      const result = await options.controller.create(parsed, options.principal, undefined, authorities);
       return reply.code(202).send({
         schemaVersion: 'ScheduleDispatchRunResult.v1',
         taskId: result.workflow.taskId,
