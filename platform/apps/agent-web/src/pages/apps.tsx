@@ -1,21 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowRight, Boxes, Check, FileText, Folder, GitBranch, PackagePlus,
-  Play, Plus, Save, Search
+  ArrowRight, Boxes, CalendarClock, Check, FileText, Folder, GitBranch, PackagePlus,
+  Pause, Play, Plus, RefreshCw, Save, Search, Zap
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { PageHeader, ViewTab } from '@/components/layout/app-shell';
 import { AppList, AppListSkeleton } from '@/components/bui/app-list';
+import { StatusPill, toneFor } from '@/components/bui/atoms';
 import { RunReleaseDialog } from '@/components/bui/run-release-dialog';
 import { RuntimeEnvEditor } from '@/components/runtime/runtime-env-editor';
+import { AppSyncSchedulesDialog } from '@/components/schedules/app-sync-schedules-dialog';
 import { PageContent, Quiet, Section, SubPane } from '@/components/layout/page';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ActionMenu } from '@/components/ui/action-menu';
 import { ListRow, Pill, RowId, RowMeta, RowTitle } from '@/components/ui/list';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
-import { Field, Input, Textarea } from '@/components/ui/input';
+import { Field, Input, Select, Textarea } from '@/components/ui/input';
 import { Empty, ErrorState, JsonView, Loading, Mono } from '@/components/ui/misc';
 import { StatusIcon } from '@/components/ui/status';
 import { ApiError, api } from '@/lib/api';
@@ -24,7 +26,7 @@ import { EXAMPLE_APPS, importExampleApp } from '@/lib/example-apps';
 import { errorDisplay } from '@/lib/error-message';
 import { useT } from '@/lib/i18n';
 import { isMock } from '@/lib/mock';
-import type { AppDraft, AppRelease, AppReleaseResult, TaskRuntimeEnvInput } from '@/lib/types';
+import type { AppDraft, AppRelease, AppReleaseResult, ScheduleSnapshot, ScheduleTriggerEvent, TaskRuntimeEnvInput } from '@/lib/types';
 import { formatTime, relativeTime } from '@/lib/utils';
 
 export function AppsPage() {
@@ -242,7 +244,14 @@ function ImportExampleDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-type DetailTab = 'properties' | 'draft' | 'releases' | 'runs' | 'runtime-env';
+type DetailTab = 'properties' | 'draft' | 'releases' | 'schedules' | 'runs' | 'runtime-env';
+
+const triggerKindKeys: Record<ScheduleTriggerEvent['kind'], string> = {
+  SUCCEEDED: 'status.succeeded',
+  FAILED: 'status.failed',
+  SKIPPED: 'status.skipped',
+  MISSED: 'status.missed',
+};
 
 type DraftChrome = {
   statusLine: string;
@@ -273,7 +282,13 @@ export function AppDetailPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [runRelease, setRunRelease] = useState<AppRelease>();
+  const [runTaskName, setRunTaskName] = useState<string>();
   const [tab, setTab] = useState<DetailTab>('properties');
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [cascadeDeleteIds, setCascadeDeleteIds] = useState<string[]>();
+  const [runTaskFilter, setRunTaskFilter] = useState('');
+  const [runSourceFilter, setRunSourceFilter] = useState<'' | 'manual' | 'schedule'>('');
+  const [scheduleNotice, setScheduleNotice] = useState<string>();
   const [chrome, setChrome] = useState<DraftChrome>();
   const [chromeAppId, setChromeAppId] = useState(appId);
   if (chromeAppId !== appId) {
@@ -284,18 +299,61 @@ export function AppDetailPage() {
   const onChrome = useCallback((next: DraftChrome) => { setChrome(next); }, []);
   const app = useQuery({ queryKey: ['app', appId], queryFn: () => api.apps.get(appId) });
   const appRuns = useQuery({
-    queryKey: ['app-runs', appId],
-    queryFn: () => api.apps.runs(appId, { limit: 50 }),
+    queryKey: ['app-runs', appId, runTaskFilter, runSourceFilter],
+    queryFn: () => api.apps.runs(appId, {
+      limit: 50,
+      ...(runTaskFilter ? { task: runTaskFilter } : {}),
+      ...(runSourceFilter ? { source: runSourceFilter } : {}),
+    }),
     enabled: app.data !== undefined,
     refetchInterval: (query) => (query.state.data?.runs ?? []).some((run) => !['succeeded', 'failed', 'cancelled'].includes(run.status)) ? 10_000 : false
   });
-  const remove = useMutation({ mutationFn: () => api.apps.remove(appId), onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['apps'] }); navigate('/apps'); } });
+  const appSchedules = useQuery({
+    queryKey: ['app-schedules', appId],
+    queryFn: () => api.apps.schedules(appId),
+    enabled: app.data !== undefined,
+    retry: false,
+  });
+  const remove = useMutation({
+    mutationFn: (options?: { cascadeSchedules?: boolean }) => api.apps.remove(appId, options),
+    onSuccess: () => {
+      setCascadeDeleteIds(undefined);
+      void queryClient.invalidateQueries({ queryKey: ['apps'] });
+      void queryClient.invalidateQueries({ queryKey: ['schedules'] });
+      navigate('/apps');
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'APP_HAS_ACTIVE_SCHEDULES') {
+        const ids = Array.isArray(error.details?.['scheduleIds'])
+          ? (error.details['scheduleIds'] as unknown[]).filter((v): v is string => typeof v === 'string')
+          : [];
+        setCascadeDeleteIds(ids);
+      }
+    },
+  });
+  const scheduleAction = useMutation({
+    mutationFn: (input: { scheduleId: string; action: 'pause' | 'resume' }) => api.schedules.action(input.scheduleId, input.action),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['app-schedules', appId] });
+      void queryClient.invalidateQueries({ queryKey: ['schedules'] });
+    },
+  });
+  const scheduleTrigger = useMutation({
+    mutationFn: (scheduleId: string) => api.schedules.trigger(scheduleId),
+    onSuccess: (result) => {
+      setScheduleNotice(t('apps.detail.triggered', { schedule: result.scheduleId }));
+      void queryClient.invalidateQueries({ queryKey: ['app-schedules', appId] });
+    },
+  });
   const requestedRun = searchParams.get('run');
 
   useEffect(() => {
     if (requestedRun === null || app.data === undefined) return;
     const release = app.data.releases.find((entry) => entry.releaseId === requestedRun);
-    if (release !== undefined) setRunRelease(release);
+    if (release !== undefined) {
+      setRunTaskName(undefined);
+      setRunRelease(release);
+    }
     const next = new URLSearchParams(searchParams);
     next.delete('run');
     setSearchParams(next, { replace: true });
@@ -304,6 +362,17 @@ export function AppDetailPage() {
   const manifest = app.data?.manifest;
   const releases = app.data?.releases ?? [];
   const runs = appRuns.data?.runs ?? [];
+  const boundSchedules: ScheduleSnapshot[] = appSchedules.data?.schedules ?? [];
+  const schedulesByTask = useMemo(() => {
+    const map = new Map<string, ScheduleSnapshot[]>();
+    for (const s of boundSchedules) {
+      const taskName = s.definition.invocation.task;
+      const list = map.get(taskName);
+      if (list) list.push(s);
+      else map.set(taskName, [s]);
+    }
+    return map;
+  }, [boundSchedules]);
   const tasks = manifest?.tasks ?? [];
   const inputs = manifest?.inputs ?? [];
   const dataSources = manifest?.dataSources ?? [];
@@ -311,17 +380,11 @@ export function AppDetailPage() {
   const capabilities = manifest?.capabilityRefs ?? [];
   const shortDigest = (releaseId: string) => releaseId.replace(/^sha256:/, '').slice(0, 12);
   const draftBusy = chrome?.busy === true;
+  const showRemoveError = remove.error && !(remove.error instanceof ApiError && remove.error.code === 'APP_HAS_ACTIVE_SCHEDULES');
 
   return (
     <>
       <PageHeader title={appId}
-        tabs={app.data ? <>
-          <ViewTab active={tab === 'properties'} onClick={() => setTab('properties')}>{t('apps.detail.tabs.properties')}</ViewTab>
-          <ViewTab active={tab === 'draft'} onClick={() => setTab('draft')}>{t('apps.detail.tabs.draft')}</ViewTab>
-          <ViewTab active={tab === 'releases'} onClick={() => setTab('releases')}><span className="inline-flex items-center gap-1.5">{t('apps.detail.tabs.releases')}<span className="tabular-nums text-ink-3">{releases.length}</span></span></ViewTab>
-          <ViewTab active={tab === 'runs'} onClick={() => setTab('runs')}><span className="inline-flex items-center gap-1.5">{t('apps.detail.tabs.runs')}<span className="tabular-nums text-ink-3">{runs.length}</span></span></ViewTab>
-          <ViewTab active={tab === 'runtime-env'} onClick={() => setTab('runtime-env')}>{t('runtimeEnv.tab')}</ViewTab>
-        </> : undefined}
         meta={app.data ? (
           <div className="flex items-center gap-2">
             <StatusBadge status={app.data.status} />
@@ -336,11 +399,40 @@ export function AppDetailPage() {
               { id: 'reload', label: t('apps.draft.reload'), disabled: draftBusy || chrome === undefined, onSelect: () => draftActions.current.reload() },
               { id: 'upload', label: t('apps.draft.upload'), disabled: draftBusy || chrome === undefined, onSelect: () => draftActions.current.upload() },
               { id: 'download', label: t('apps.draft.download'), disabled: draftBusy || chrome === undefined, onSelect: () => draftActions.current.download() },
-              { id: 'delete', label: t('common.delete'), danger: true, disabled: remove.isPending, onSelect: () => { if (confirm(t('apps.detail.deleteConfirm', { app: appId }))) remove.mutate(); } }
+              { id: 'delete', label: t('common.delete'), danger: true, disabled: remove.isPending, onSelect: () => { if (confirm(t('apps.detail.deleteConfirm', { app: appId }))) remove.mutate(undefined); } }
             ]} />
           </>
         ) : undefined} />
-      {remove.error ? <ErrorState error={remove.error} /> : null}
+      {app.data ? (
+        <div className="flex shrink-0 items-center border-b border-line gutter-x py-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            <ViewTab active={tab === 'properties'} onClick={() => setTab('properties')}>{t('apps.detail.tabs.properties')}</ViewTab>
+            <ViewTab active={tab === 'draft'} onClick={() => setTab('draft')}>{t('apps.detail.tabs.draft')}</ViewTab>
+            <ViewTab active={tab === 'releases'} onClick={() => setTab('releases')}><span className="inline-flex items-center gap-1.5">{t('apps.detail.tabs.releases')}<span className="tabular-nums text-ink-3">{releases.length}</span></span></ViewTab>
+            <ViewTab active={tab === 'schedules'} onClick={() => setTab('schedules')}><span className="inline-flex items-center gap-1.5">{t('apps.detail.tabs.schedules')}<span className="tabular-nums text-ink-3">{boundSchedules.length}</span></span></ViewTab>
+            <ViewTab active={tab === 'runs'} onClick={() => setTab('runs')}><span className="inline-flex items-center gap-1.5">{t('apps.detail.tabs.runs')}<span className="tabular-nums text-ink-3">{runs.length}</span></span></ViewTab>
+            <ViewTab active={tab === 'runtime-env'} onClick={() => setTab('runtime-env')}>{t('runtimeEnv.tab')}</ViewTab>
+          </div>
+        </div>
+      ) : null}
+      {showRemoveError ? <ErrorState error={remove.error} /> : null}
+      <Dialog open={cascadeDeleteIds !== undefined} onOpenChange={(open) => { if (!open) setCascadeDeleteIds(undefined); }}>
+        <DialogContent title={t('apps.detail.deleteCascadeTitle')} description={t('apps.detail.deleteCascadeHint')}>
+          <div className="flex flex-col gap-3">
+            {cascadeDeleteIds && cascadeDeleteIds.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5 rounded-lg border border-line p-3">
+                {cascadeDeleteIds.map((id) => <Pill key={id} color="var(--amber)"><Mono>{id}</Mono></Pill>)}
+              </div>
+            ) : null}
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setCascadeDeleteIds(undefined)}>{t('common.cancel')}</Button>
+              <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate({ cascadeSchedules: true })}>
+                {t('apps.detail.deleteCascadeConfirm')}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
       {app.isLoading ? <Loading /> : app.error ? <ErrorState error={app.error} /> : app.data ? (
         <PageContent fill={tab === 'draft'}>
           {tab === 'properties' ? (
@@ -364,9 +456,54 @@ export function AppDetailPage() {
               )}
               {tasks.length === 0 ? null : (
                 <Section card title={t('apps.detail.tasks')} count={tasks.length}>
-                  {tasks.map((task) => (
-                    <ListRow key={task.name}><StatusIcon kind="todo" /><RowTitle sub={task.entry}>{task.name}</RowTitle></ListRow>
-                  ))}
+                  <div className="divide-y divide-line">
+                    {tasks.map((task) => {
+                      const taskScheds = schedulesByTask.get(task.name) ?? [];
+                      const budgetBits: string[] = [];
+                      if (task.budgets?.maxTurns !== undefined) budgetBits.push(t('apps.detail.taskBudgetTurns', { count: task.budgets.maxTurns }));
+                      if (task.budgets?.maxToolCalls !== undefined) budgetBits.push(t('apps.detail.taskBudgetTools', { count: task.budgets.maxToolCalls }));
+                      if (task.budgets?.maxTokens !== undefined) budgetBits.push(t('apps.detail.taskBudgetTokens', { count: task.budgets.maxTokens }));
+                      return (
+                        <div key={task.name} className="flex flex-col gap-1.5 gutter-x py-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <StatusIcon kind="todo" />
+                              <span className="text-[13px] font-medium text-ink">{task.name}</span>
+                              <Mono className="text-[11.5px] text-faint">{task.entry}</Mono>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {releases[0] ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  disabled={isMock()}
+                                  title={isMock() ? t('apps.run.mockDisabled') : undefined}
+                                  onClick={() => { setRunTaskName(task.name); setRunRelease(releases[0]); }}
+                                >
+                                  <Play />{t('apps.detail.run')}
+                                </Button>
+                              ) : null}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => { void navigate(`/schedules?new=1&appId=${encodeURIComponent(appId)}&task=${encodeURIComponent(task.name)}`); }}
+                              >
+                                <CalendarClock />{t('apps.detail.taskCreateSchedule')}
+                              </Button>
+                            </div>
+                          </div>
+                          {task.description ? <p className="text-[12.5px] text-muted">{task.description}</p> : null}
+                          {(task.references && task.references.length > 0) || budgetBits.length > 0 || taskScheds.length > 0 ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {task.references && task.references.length > 0 ? <Pill>{t('apps.detail.taskReferencesCount', { count: task.references.length })}</Pill> : null}
+                              {budgetBits.length > 0 ? <Pill>{budgetBits.join(' / ')}</Pill> : null}
+                              {taskScheds.length > 0 ? <Pill color="var(--blue)">{t('apps.detail.taskSchedulesCount', { count: taskScheds.length })}</Pill> : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </Section>
               )}
               {inputs.length === 0 && dataSources.length === 0 ? null : (
@@ -401,33 +538,149 @@ export function AppDetailPage() {
                     <RowMeta>
                       <span className="text-faint">{formatTime(release.createdAt)}</span>
                       <Link className="text-accent-ink hover:underline" to={`/apps/${encodeURIComponent(appId)}/releases/${encodeURIComponent(release.releaseId)}`}>{t('apps.detail.openRelease')}</Link>
-                      <Button size="sm" variant="secondary" disabled={isMock()} title={isMock() ? t('apps.run.mockDisabled') : undefined} onClick={() => setRunRelease(release)}><Play />{t('apps.detail.run')}</Button>
+                      <Button size="sm" variant="secondary" disabled={isMock()} title={isMock() ? t('apps.run.mockDisabled') : undefined} onClick={() => { setRunTaskName(undefined); setRunRelease(release); }}><Play />{t('apps.detail.run')}</Button>
                     </RowMeta>
                   </ListRow>
                 ))}
               </Section>
             )
           ) : null}
+          {tab === 'schedules' ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={releases.length === 0}
+                    onClick={() => { void navigate(`/schedules?new=1&appId=${encodeURIComponent(appId)}`); }}
+                  >
+                    <Plus />{t('apps.detail.schedulesCreate')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={releases.length === 0}
+                    onClick={() => setSyncOpen(true)}
+                  >
+                    <RefreshCw />{t('apps.detail.syncSchedules')}
+                  </Button>
+                </div>
+                {scheduleNotice ? <span role="status" className="text-xs text-green">{scheduleNotice}</span> : null}
+              </div>
+              {scheduleAction.error ? <ErrorState error={scheduleAction.error} /> : scheduleTrigger.error ? <ErrorState error={scheduleTrigger.error} /> : null}
+              {appSchedules.isLoading ? <Loading rows={3} /> : appSchedules.error ? <ErrorState error={appSchedules.error} /> : boundSchedules.length === 0 ? (
+                <Quiet>{t('apps.detail.schedulesEmpty')}</Quiet>
+              ) : (
+                <Section card>
+                  {boundSchedules.map((sched) => {
+                    const trigDesc = sched.definition.trigger.kind === 'cron'
+                      ? t('schedules.trigger.cron', { expression: sched.definition.trigger.expression, timezone: sched.definition.trigger.timezone })
+                      : t('schedules.trigger.every', { minutes: Math.round(sched.definition.trigger.everyMs / 60_000) });
+                    return (
+                      <ListRow key={sched.definition.scheduleId} onClick={() => { void navigate(`/schedules/${encodeURIComponent(sched.definition.scheduleId)}`); }}>
+                        <StatusIcon status={sched.state === 'ACTIVE' ? 'running' : 'paused'} />
+                        <RowTitle sub={trigDesc}>{sched.definition.displayName ?? sched.definition.scheduleId}</RowTitle>
+                        <RowMeta>
+                          <Pill color="var(--violet)">{sched.definition.invocation.task}</Pill>
+                          <Pill {...(sched.managedByApp ? { color: 'var(--blue)' } : {})}>
+                            {sched.managedByApp ? t('apps.detail.managedBadge') : t('apps.detail.manualBadge')}
+                          </Pill>
+                          {sched.latestTrigger ? (
+                            <StatusPill tone={toneFor(sched.latestTrigger.kind)}>
+                              {t(triggerKindKeys[sched.latestTrigger.kind])}
+                            </StatusPill>
+                          ) : null}
+                          <span className="text-faint">{sched.nextFireAtMs ? t('schedules.row.next', { time: relativeTime(sched.nextFireAtMs) }) : '—'}</span>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={scheduleAction.isPending}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              scheduleAction.mutate({ scheduleId: sched.definition.scheduleId, action: sched.state === 'PAUSED' ? 'resume' : 'pause' });
+                            }}
+                          >
+                            {sched.state === 'PAUSED' ? <Play /> : <Pause />}
+                            {sched.state === 'PAUSED' ? t('common.resume') : t('common.pause')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={sched.state === 'PAUSED' || scheduleTrigger.isPending}
+                            title={sched.state === 'PAUSED' ? t('schedules.triggerPausedHint') : undefined}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setScheduleNotice(undefined);
+                              scheduleTrigger.mutate(sched.definition.scheduleId);
+                            }}
+                          >
+                            <Zap />{t('apps.detail.triggerNow')}
+                          </Button>
+                        </RowMeta>
+                      </ListRow>
+                    );
+                  })}
+                </Section>
+              )}
+            </>
+          ) : null}
           {tab === 'runs' ? (
-            appRuns.isLoading ? <Loading rows={3} /> : appRuns.error ? <ErrorState error={appRuns.error} /> : runs.length === 0 ? <Quiet>{t('apps.detail.runsEmpty')}</Quiet> : (
-              <Section card>
-                {runs.map((run) => (
-                  <ListRow key={run.taskId} onClick={() => { void navigate(`/apps/${encodeURIComponent(appId)}/runs/${encodeURIComponent(run.taskId)}`); }}>
-                    <span className="w-[86px] shrink-0"><StatusBadge status={run.status} /></span>
-                    <RowTitle sub={<Mono>{run.taskId}</Mono>}>{run.releaseVersion ? `v${run.releaseVersion}` : t('apps.detail.unknownVersion')}</RowTitle>
-                    <RowMeta>
-                      <Pill>{run.source === 'schedule' ? t('apps.detail.sourceSchedule') : t('apps.detail.sourceManual')}</Pill>
-                      <span className="text-faint">{relativeTime(run.createdAt)}</span>
-                    </RowMeta>
-                  </ListRow>
-                ))}
-              </Section>
-            )
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                {tasks.length > 0 ? (
+                  <div className="w-48">
+                    <Select aria-label={t('apps.detail.filterTaskAll')} value={runTaskFilter} onChange={(e) => setRunTaskFilter(e.target.value)}>
+                      <option value="">{t('apps.detail.filterTaskAll')}</option>
+                      {tasks.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+                    </Select>
+                  </div>
+                ) : null}
+                <div className="w-40">
+                  <Select aria-label={t('apps.detail.filterSourceAll')} value={runSourceFilter} onChange={(e) => setRunSourceFilter(e.target.value as '' | 'manual' | 'schedule')}>
+                    <option value="">{t('apps.detail.filterSourceAll')}</option>
+                    <option value="manual">{t('apps.detail.sourceManual')}</option>
+                    <option value="schedule">{t('apps.detail.sourceSchedule')}</option>
+                  </Select>
+                </div>
+              </div>
+              {appRuns.isLoading ? <Loading rows={3} /> : appRuns.error ? <ErrorState error={appRuns.error} /> : runs.length === 0 ? <Quiet>{t('apps.detail.runsEmpty')}</Quiet> : (
+                <Section card>
+                  {runs.map((run) => (
+                    <ListRow key={run.taskId} onClick={() => { void navigate(`/apps/${encodeURIComponent(appId)}/runs/${encodeURIComponent(run.taskId)}`); }}>
+                      <span className="w-[86px] shrink-0"><StatusBadge status={run.status} /></span>
+                      <RowTitle sub={<Mono>{run.taskId}</Mono>}>{run.releaseVersion ? `v${run.releaseVersion}` : t('apps.detail.unknownVersion')}</RowTitle>
+                      <RowMeta>
+                        {run.taskName ? <Pill color="var(--violet)">{run.taskName}</Pill> : null}
+                        {run.scheduleId ? (
+                          <Link
+                            className="text-xs text-accent-ink hover:underline"
+                            to={`/schedules/${encodeURIComponent(run.scheduleId)}`}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <Mono>{run.scheduleId}</Mono>
+                          </Link>
+                        ) : null}
+                        <Pill>{run.source === 'schedule' ? t('apps.detail.sourceSchedule') : t('apps.detail.sourceManual')}</Pill>
+                        <span className="text-faint">{relativeTime(run.createdAt)}</span>
+                      </RowMeta>
+                    </ListRow>
+                  ))}
+                </Section>
+              )}
+            </>
           ) : null}
           {tab === 'runtime-env' ? <AppRuntimeEnvPanel appId={appId} /> : null}
         </PageContent>
       ) : null}
-      <RunReleaseDialog appId={appId} release={runRelease} manifest={runRelease?.manifest ?? manifest} onClose={() => setRunRelease(undefined)} />
+      <RunReleaseDialog
+        appId={appId}
+        release={runRelease}
+        manifest={runRelease?.manifest ?? manifest}
+        initialTask={runTaskName}
+        onClose={() => { setRunRelease(undefined); setRunTaskName(undefined); }}
+      />
+      <AppSyncSchedulesDialog appId={appId} open={syncOpen} onOpenChange={setSyncOpen} />
     </>
   );
 }
@@ -459,6 +712,7 @@ function DraftPanel({ appId, hasUnpublishedChanges, actionsRef, onChrome }: {
   const [revision, setRevision] = useState<number>();
   const [selectedPath, setSelectedPath] = useState<string>();
   const [message, setMessage] = useState<DraftMessage>();
+  const [breakingViolations, setBreakingViolations] = useState<Array<{ scheduleId: string; task: string; reasons: string[] }>>();
   const [uploading, setUploading] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const uploadRef = useRef<HTMLInputElement>(null);
@@ -501,6 +755,20 @@ function DraftPanel({ appId, hasUnpublishedChanges, actionsRef, onChrome }: {
       setMessage({ tone: 'error', text: t('apps.draft.versionConflict', { version: version ?? '?' }) });
       return;
     }
+    if (error instanceof ApiError && error.code === 'RELEASE_BREAKS_SCHEDULES') {
+      const raw = error.details?.['violations'];
+      const violations = Array.isArray(raw)
+        ? raw
+            .filter((item): item is { scheduleId?: unknown; task?: unknown; reasons?: unknown } => item !== null && typeof item === 'object')
+            .map((item) => ({
+              scheduleId: typeof item.scheduleId === 'string' ? item.scheduleId : 'unknown',
+              task: typeof item.task === 'string' ? item.task : '',
+              reasons: Array.isArray(item.reasons) ? item.reasons.filter((r): r is string => typeof r === 'string') : [],
+            }))
+        : [];
+      setBreakingViolations(violations);
+      return;
+    }
     if (error instanceof ApiError && error.code === 'MOCK_IMPORT_UNSUPPORTED') {
       setMessage({ tone: 'warn', text: t('apps.draft.uploadUnsupported') });
       return;
@@ -523,8 +791,9 @@ function DraftPanel({ appId, hasUnpublishedChanges, actionsRef, onChrome }: {
   });
 
   const publish = useMutation({
-    mutationFn: () => api.apps.publish(appId, revision ?? -1),
+    mutationFn: (options?: { allowBreakingSchedules?: boolean }) => api.apps.publish(appId, revision ?? -1, options),
     onSuccess: async (result) => {
+      setBreakingViolations(undefined);
       setMessage({
         tone: 'ok',
         text: result.status === 'existing' ? t('apps.draft.existing', { version: result.packageVersion }) : t('apps.draft.published', { version: result.packageVersion }),
@@ -591,7 +860,7 @@ function DraftPanel({ appId, hasUnpublishedChanges, actionsRef, onChrome }: {
 
   actionsRef.current = {
     save: () => { save.mutate(); },
-    publish: () => { publish.mutate(); },
+    publish: () => { publish.mutate(undefined); },
     reload: () => { void reload(); },
     upload: () => { uploadRef.current?.click(); },
     download: () => { void download(); }
@@ -676,6 +945,29 @@ function DraftPanel({ appId, hasUnpublishedChanges, actionsRef, onChrome }: {
           )}
         </>
       ) : null}
+      <Dialog open={breakingViolations !== undefined} onOpenChange={(open) => { if (!open) setBreakingViolations(undefined); }}>
+        <DialogContent title={t('apps.draft.breakingSchedulesTitle')} description={t('apps.draft.breakingSchedulesHint')}>
+          <div className="flex flex-col gap-3">
+            <div className="space-y-2 rounded-lg border border-line p-3">
+              {(breakingViolations ?? []).map((v) => (
+                <div key={v.scheduleId} className="space-y-0.5 text-[12.5px]">
+                  <div className="flex items-center gap-1.5">
+                    <Mono>{v.scheduleId}</Mono>
+                    {v.task ? <Pill color="var(--violet)">{v.task}</Pill> : null}
+                  </div>
+                  <p className="text-xs text-red">{v.reasons.join('; ')}</p>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setBreakingViolations(undefined)}>{t('common.cancel')}</Button>
+              <Button variant="danger" disabled={publish.isPending} onClick={() => publish.mutate({ allowBreakingSchedules: true })}>
+                {t('apps.draft.forcePublish')}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -22,7 +22,7 @@ export function TaskRows({ rows, variant = 'capsules', className }: { rows: Task
             style={{ borderRadius: list ? 0 : isOpen ? 14 : 22, animation: `fade-up 450ms cubic-bezier(0.23,1,0.32,1) ${Math.min(i, 10) * 40}ms both` }}>
             <div className="flex h-11 w-full items-center gap-2.5 px-2.5">
               <span className="flex size-6 shrink-0 items-center justify-center"><StatusGlyph status={row.status} step={row.step} /></span>
-              <button type="button" onClick={row.onOpen} className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-ink hover:underline-offset-2 enabled:hover:underline" disabled={!row.onOpen}>{row.label}</button>
+              <button type="button" onClick={row.onOpen} className="min-h-6 min-w-0 flex-1 truncate text-left text-[13px] font-medium text-ink hover:underline-offset-2 enabled:hover:underline" disabled={!row.onOpen}>{row.label}</button>
               {row.amount !== undefined ? <span className="shrink-0 text-[12.5px] tabular-nums text-ink-2">{row.amount}</span> : null}
               {row.pill !== undefined ? row.pill : <StatusPill tone={toneFor(row.status)}>{pillKey === undefined ? String(row.status).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : t(pillKey)}</StatusPill>}
               <button type="button" aria-expanded={isOpen} aria-label={t('taskRows.details')} disabled={!hasDetails} onClick={() => setOpen((c) => ({ ...c, [row.key]: !isOpen }))} className="-ml-1 flex size-7 shrink-0 items-center justify-center rounded-full text-ink-3 enabled:hover:bg-hover-2 disabled:opacity-30">

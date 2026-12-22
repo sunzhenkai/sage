@@ -10,12 +10,14 @@ import { ErrorState, Mono } from '@/components/ui/misc';
 import { ApiError, api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { isMock } from '@/lib/mock';
+import { mergeEffectiveManifestInputs } from '@/lib/manifest-inputs';
 import type { AppManifest, AppRelease, TaskRuntimeEnvInput } from '@/lib/types';
 
-export function RunReleaseDialog({ appId, release, manifest, onClose }: {
+export function RunReleaseDialog({ appId, release, manifest, initialTask, onClose }: {
   appId: string;
   release: AppRelease | undefined;
   manifest: AppManifest | undefined;
+  initialTask?: string | undefined;
   onClose: () => void;
 }) {
   const t = useT();
@@ -23,26 +25,33 @@ export function RunReleaseDialog({ appId, release, manifest, onClose }: {
     <Dialog open={release !== undefined} onOpenChange={(open) => { if (!open) onClose(); }}>
       {release === undefined ? null : (
         <DialogContent title={t('apps.run.title', { app: appId })} description={t('apps.run.description', { version: release.packageVersion })}>
-          <RunReleaseForm key={release.releaseId} appId={appId} release={release} manifest={manifest ?? release.manifest} onClose={onClose} />
+          <RunReleaseForm key={`${release.releaseId}:${initialTask ?? ''}`} appId={appId} release={release} manifest={manifest ?? release.manifest} initialTask={initialTask} onClose={onClose} />
         </DialogContent>
       )}
     </Dialog>
   );
 }
 
-function RunReleaseForm({ appId, release, manifest, onClose }: {
+function RunReleaseForm({ appId, release, manifest, initialTask, onClose }: {
   appId: string;
   release: AppRelease;
   manifest: AppManifest | undefined;
+  initialTask?: string | undefined;
   onClose: () => void;
 }) {
   const t = useT();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const tasks = manifest?.tasks ?? [];
-  const inputs = manifest?.inputs ?? [];
-  const dataSources = manifest?.dataSources ?? [];
-  const [task, setTask] = useState(tasks[0]?.name ?? '');
+  const defaultTaskName = initialTask && tasks.some((item) => item.name === initialTask)
+    ? initialTask
+    : (tasks[0]?.name ?? '');
+  const [task, setTask] = useState(defaultTaskName);
+  const selectedTask = tasks.find((item) => item.name === task);
+  const inputs = mergeEffectiveManifestInputs(manifest?.inputs, selectedTask?.inputs);
+  const dataSources = selectedTask?.dataSources && selectedTask.dataSources.length > 0
+    ? selectedTask.dataSources
+    : (manifest?.dataSources ?? []);
   const [description, setDescription] = useState('');
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(inputs.map((input) => [
     input.name,
@@ -52,6 +61,18 @@ function RunReleaseForm({ appId, release, manifest, onClose }: {
   const [submitError, setSubmitError] = useState<unknown>();
   const [showRuntimeEnv, setShowRuntimeEnv] = useState(false);
   const [runtimeEnv, setRuntimeEnv] = useState<TaskRuntimeEnvInput>({});
+
+  const handleTaskChange = (nextTaskName: string) => {
+    setTask(nextTaskName);
+    const nextTask = tasks.find((item) => item.name === nextTaskName);
+    const nextInputs = mergeEffectiveManifestInputs(manifest?.inputs, nextTask?.inputs);
+    setValues((current) => Object.fromEntries(nextInputs.map((input) => [
+      input.name,
+      current[input.name] !== undefined && current[input.name] !== ''
+        ? current[input.name]!
+        : (input.default === undefined ? '' : String(input.default))
+    ])));
+  };
 
   const run = useMutation({
     mutationFn: (params: Record<string, string | number>) => api.releases.run(release.releaseId, {
@@ -110,9 +131,9 @@ function RunReleaseForm({ appId, release, manifest, onClose }: {
   return (
     <form className="flex flex-col gap-3" onSubmit={submit}>
       {tasks.length > 0 ? (
-        <Field label={t('apps.run.task')}>
-          <Select value={task} onChange={(event) => setTask(event.target.value)}>
-            {tasks.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+        <Field label={t('apps.run.task')} hint={selectedTask?.description}>
+          <Select value={task} onChange={(event) => handleTaskChange(event.target.value)}>
+            {tasks.map((item) => <option key={item.name} value={item.name}>{item.name}{item.description ? ` — ${item.description}` : ''}</option>)}
           </Select>
         </Field>
       ) : null}

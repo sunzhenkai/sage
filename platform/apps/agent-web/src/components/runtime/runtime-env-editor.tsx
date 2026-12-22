@@ -191,7 +191,7 @@ export function RuntimeEnvEditor({
                     const next = selected ? current.filter((s) => s !== skill.slug) : [...current, skill.slug];
                     update({ skillSlugs: next.length ? next : undefined });
                   }}
-                  className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                  className={`min-h-6 rounded-full border px-2.5 py-1 text-xs transition-colors ${
                     selected ? 'border-accent bg-accent-tint text-accent-ink' : 'border-line text-muted hover:text-ink'
                   }`}
                 >
@@ -217,7 +217,7 @@ export function RuntimeEnvEditor({
                     const next = selected ? current.filter((s) => s !== server.id) : [...current, server.id];
                     update({ mcpServerIds: next.length ? next : undefined });
                   }}
-                  className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                  className={`min-h-6 rounded-full border px-2.5 py-1 text-xs transition-colors ${
                     selected ? 'border-accent bg-accent-tint text-accent-ink' : 'border-line text-muted hover:text-ink'
                   }`}
                 >
@@ -242,7 +242,7 @@ export function RuntimeEnvEditor({
                   const next = selected ? current.filter((c) => c !== capRef) : [...current, capRef];
                   update({ capabilities: next.length ? next : undefined });
                 }}
-                className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                className={`min-h-6 rounded-full border px-2.5 py-1 text-xs transition-colors ${
                   selected ? 'border-accent bg-accent-tint text-accent-ink' : 'border-line text-muted hover:text-ink'
                 }`}
               >
@@ -267,7 +267,7 @@ export function RuntimeEnvEditor({
                     const next = selected ? current.filter((n) => n !== secret.name) : [...current, secret.name];
                     update({ vaultSecretNames: next.length ? next : undefined });
                   }}
-                  className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                  className={`min-h-6 rounded-full border px-2.5 py-1 text-xs transition-colors ${
                     selected ? 'border-accent bg-accent-tint text-accent-ink' : 'border-line text-muted hover:text-ink'
                   }`}
                 >
@@ -297,7 +297,7 @@ export function RuntimeEnvEditor({
                       else delete nextNotify.channelIds;
                       update({ notify: Object.keys(nextNotify).length ? nextNotify : undefined });
                     }}
-                    className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                    className={`min-h-6 rounded-full border px-2.5 py-1 text-xs transition-colors ${
                       selected ? 'border-accent bg-accent-tint text-accent-ink' : 'border-line text-muted hover:text-ink'
                     }`}
                   >
@@ -323,7 +323,7 @@ export function RuntimeEnvEditor({
                       else delete nextNotify.onEvents;
                       update({ notify: Object.keys(nextNotify).length ? nextNotify : undefined });
                     }}
-                    className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                    className={`min-h-6 rounded-full border px-2.5 py-1 text-xs transition-colors ${
                       selected ? 'border-accent bg-accent-tint text-accent-ink' : 'border-line text-muted hover:text-ink'
                     }`}
                   >

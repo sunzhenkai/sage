@@ -172,10 +172,50 @@ export interface AppSummary {
 export interface AppManifestInput {
   name: string; type: string; required: boolean; enum?: (string | number)[]; default?: string | number;
 }
-export interface AppManifestTask { name: string; entry: string }
+export interface AppManifestBudget {
+  maxTokens?: number; maxToolCalls?: number; maxTurns?: number; maxDurationMs?: number;
+}
+export interface AppManifestModelRoute {
+  provider: string; model: string; fallbacks?: string[];
+}
+export interface SchedulePreflightCondition {
+  kind: 'http-json';
+  url: string;
+  method?: 'GET' | 'HEAD';
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+  jsonPath: string;
+  equals?: string | number | boolean;
+  in?: (string | number | boolean)[];
+  onError?: 'run' | 'skip' | 'fail';
+}
+export interface AppManifestDefaultSchedule {
+  scheduleId: string;
+  displayName?: string;
+  enabled: boolean;
+  trigger: ScheduleTrigger;
+  overlapPolicy: 'SKIP' | 'ALLOW' | 'BUFFER_ONE';
+  misfirePolicy: 'SKIP' | 'CATCH_UP_ONE';
+  budgetRunsPerDay: number;
+  params?: Record<string, string | number>;
+  preflight?: SchedulePreflightCondition;
+}
+export interface AppManifestTask {
+  name: string;
+  description?: string;
+  entry: string;
+  references?: string[];
+  inputs?: AppManifestInput[];
+  budgets?: AppManifestBudget;
+  modelRoute?: AppManifestModelRoute;
+  capabilityRefs?: string[];
+  dataSources?: { name: string; url: string }[];
+  defaultSchedule?: AppManifestDefaultSchedule;
+}
 export interface AppManifest {
   id: string; version: string; description: string; entry: string;
-  modelRoute: { provider: string; model: string };
+  modelRoute: AppManifestModelRoute;
+  budgets?: AppManifestBudget;
   skillRefs: string[]; capabilityRefs: string[];
   inputs?: AppManifestInput[]; dataSources?: { name: string; url: string }[]; tasks?: AppManifestTask[];
 }
@@ -211,7 +251,7 @@ export interface AppReleaseResult {
 }
 export type AppRunStatus = TaskStatus | 'pending';
 export interface AppRun {
-  taskId: string; releaseId: string; releaseVersion?: string; description?: string; source: 'manual' | 'schedule'; status: AppRunStatus;
+  taskId: string; releaseId: string; releaseVersion?: string; taskName?: string; scheduleId?: string; description?: string; source: 'manual' | 'schedule'; status: AppRunStatus;
   freshness?: string; failureCode?: string; failureDetail?: string; createdAt: string; updatedAt?: string;
 }
 export interface AppRunList { schemaVersion: 'AppRunList.v1'; appId: string; runs: AppRun[] }
@@ -230,9 +270,46 @@ export interface ScheduleDefinition {
   targetConstraints: { allowedEnvironments: ('local' | 'development' | 'staging' | 'production')[]; isolationLevel?: string; dataResidency?: string };
   budget: { limits: { dimension: 'runs' | 'tokens' | 'tool_calls' | 'cost_minor_units'; limit: number }[]; windowMs?: number };
   invocation: { task: string; params?: Record<string, string | number> };
+  preflight?: SchedulePreflightCondition;
 }
-export interface ScheduleSnapshot { schemaVersion: '1'; definition: ScheduleDefinition; revision: number; state: 'ACTIVE' | 'PAUSED' | 'DELETED'; contentDigest: string; createdAtMs: number; updatedAtMs: number; nextFireAtMs?: number }
+export interface ScheduleSnapshot {
+  schemaVersion: '1'; definition: ScheduleDefinition; revision: number; state: 'ACTIVE' | 'PAUSED' | 'DELETED';
+  contentDigest: string; createdAtMs: number; updatedAtMs: number; nextFireAtMs?: number;
+  appId?: string; managedByApp?: boolean; latestTrigger?: ScheduleTriggerEvent;
+}
 export interface ScheduleTriggerEvent { scheduleId: string; occurrenceId: string; kind: 'SUCCEEDED' | 'FAILED' | 'SKIPPED' | 'MISSED'; occurredAtMs: number; taskId?: string; errorCode?: string; detail?: string }
+export interface ScheduleTriggerResult { schemaVersion: 'ScheduleTriggerResult.v1'; scheduleId: string; status: 'triggered'; triggeredAt: string }
+export interface ScheduleUpdateInput {
+  displayName?: string | null;
+  trigger?: ScheduleTrigger;
+  invocation?: { task?: string; params?: Record<string, string | number> };
+  params?: Record<string, string | number> | null;
+  overlapPolicy?: ScheduleDefinition['overlapPolicy'];
+  misfirePolicy?: ScheduleDefinition['misfirePolicy'];
+  releaseBinding?: ScheduleDefinition['releaseBinding'];
+  releaseId?: string;
+  targetConstraints?: ScheduleDefinition['targetConstraints'];
+  budget?: ScheduleDefinition['budget'];
+  preflight?: SchedulePreflightCondition | null;
+  runtimeEnv?: TaskRuntimeEnvInput | null;
+}
+export interface AppScheduleList {
+  schemaVersion: 'AppScheduleListResult.v1';
+  appId: string;
+  schedules: ScheduleSnapshot[];
+}
+export interface AppScheduleSyncResult {
+  schemaVersion: 'AppScheduleSyncResult.v1';
+  appId: string;
+  releaseId: string;
+  dryRun: boolean;
+  create: { scheduleId: string; task: string; initialState: 'ACTIVE' | 'PAUSED'; definition?: ScheduleDefinition }[];
+  update: { scheduleId: string; task: string; changedFields: string[]; definition?: ScheduleDefinition }[];
+  unchanged: { scheduleId: string; task: string }[];
+  unmanaged: { scheduleId: string; task: string; reason: string }[];
+  conflicts: { scheduleId: string; task: string; reason: string }[];
+  applied?: { created: string[]; updated: string[] };
+}
 
 // ---- providers ----
 export interface ProviderConnection { id: string; name: string; source: 'user' | 'deployment-env'; adapterKind: 'openai-compatible' | 'anthropic'; baseUrl: string; modelId: string; /** Allowed model ids, default model first; older APIs may omit it (treat as [modelId]). */ models?: string[]; providerName?: string; modelName?: string; enabled: boolean; credentialPresent: boolean; createdAt: string; updatedAt: string; updatedBy?: string }
@@ -419,6 +496,8 @@ export interface RuntimeBindingRecord {
   scheduleId?: string;
   profileId?: string;
   override: TaskRuntimeEnvInput;
+  inherited?: ResolvedRuntimeEnvSnapshot;
+  effective?: ResolvedRuntimeEnvSnapshot;
   updatedAt: string | null;
   updatedBy?: string;
 }

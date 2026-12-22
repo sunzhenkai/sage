@@ -39,7 +39,7 @@ export function OverviewPage() {
   const [range, setRange] = useState<7 | 14 | 30>(14);
   const sessions = useQuery({ queryKey: ['chat', 'sessions', 'overview'], queryFn: () => api.chat.listSessions({ limit: 50 }) });
   const tasks = useQuery({ queryKey: ['tasks'], queryFn: () => api.tasks.list({ limit: 200 }) });
-  const schedules = useQuery({ queryKey: ['schedules'], queryFn: api.schedules.list, retry: false });
+  const schedules = useQuery({ queryKey: ['schedules'], queryFn: () => api.schedules.list(), retry: false });
   const providers = useQuery({ queryKey: ['providers', 'connections'], queryFn: api.providers.list, retry: false });
   const details = useQueries({ queries: (sessions.data?.items ?? []).slice(0, 30).map((s) => ({ queryKey: ['chat', 'session', s.sessionId], queryFn: () => api.chat.getSession(s.sessionId), staleTime: 60_000 })) });
   const triggerQs = useQueries({ queries: (schedules.data?.schedules ?? []).map((s) => ({ queryKey: ['schedule', s.definition.scheduleId, 'triggers'], queryFn: () => api.schedules.triggers(s.definition.scheduleId, 200), retry: false })) });

@@ -102,15 +102,60 @@ export const mockTasks: TaskView[] = Array.from({ length: 46 }, (_, i) => {
   evs.forEach((e, i) => { e.sequence = i + 1; });
 }
 
-const def = (scheduleId: string, displayName: string, trigger: ScheduleSnapshot['definition']['trigger'], task: string): ScheduleSnapshot['definition'] => ({
+const def = (
+  scheduleId: string,
+  displayName: string,
+  trigger: ScheduleSnapshot['definition']['trigger'],
+  task: string,
+  extra?: Partial<ScheduleSnapshot['definition']>
+): ScheduleSnapshot['definition'] => ({
   schemaVersion: '1', scheduleId, tenantId: 'tenant-local', displayName, trigger, overlapPolicy: 'SKIP', misfirePolicy: 'CATCH_UP_ONE', releaseBinding: { strategy: 'FOLLOW' },
-  targetConstraints: { allowedEnvironments: ['local'] }, budget: { limits: [{ dimension: 'runs', limit: 48 }] }, invocation: { task }
+  targetConstraints: { allowedEnvironments: ['local'] }, budget: { limits: [{ dimension: 'runs', limit: 48 }] }, invocation: { task },
+  ...extra
 });
 export const mockSchedules: ScheduleSnapshot[] = [
-  { schemaVersion: '1', definition: def('finance.morning', 'Morning finance brief', { kind: 'cron', expression: '0 8 * * 1-5', timezone: 'Asia/Shanghai' }, 'finance-brief'), revision: 4, state: 'ACTIVE', contentDigest: `sha256:${hex(64)}`, createdAtMs: NOW - 20 * DAY, updatedAtMs: NOW - 2 * DAY, nextFireAtMs: NOW + 9 * 3_600_000 },
-  { schemaVersion: '1', definition: def('release.notes', 'Release notes digest', { kind: 'cron', expression: '0 18 * * 5', timezone: 'Asia/Shanghai' }, 'release-notes'), revision: 2, state: 'ACTIVE', contentDigest: `sha256:${hex(64)}`, createdAtMs: NOW - 12 * DAY, updatedAtMs: NOW - 5 * DAY, nextFireAtMs: NOW + 2 * DAY },
-  { schemaVersion: '1', definition: def('sync.hourly', 'Hourly data sync', { kind: 'interval', everyMs: 3_600_000 }, 'data-sync'), revision: 7, state: 'ACTIVE', contentDigest: `sha256:${hex(64)}`, createdAtMs: NOW - 30 * DAY, updatedAtMs: NOW - DAY, nextFireAtMs: NOW + 1_200_000 },
-  { schemaVersion: '1', definition: def('incident.weekly', 'Weekly incident review', { kind: 'cron', expression: '0 10 * * 1', timezone: 'UTC' }, 'incident-summary'), revision: 1, state: 'PAUSED', contentDigest: `sha256:${hex(64)}`, createdAtMs: NOW - 8 * DAY, updatedAtMs: NOW - 3 * DAY }
+  {
+    schemaVersion: '1',
+    definition: def(
+      'finance.morning',
+      'Morning finance brief',
+      { kind: 'cron', expression: '30 8 * * 1-5', timezone: 'Asia/Shanghai' },
+      'market-brief',
+      {
+        invocation: { task: 'market-brief', params: { region: 'asia' } },
+        preflight: {
+          kind: 'http-json',
+          url: '{{env:MARKET_API_URL}}/api/market/global',
+          method: 'GET',
+          headers: { Authorization: 'Bearer {{vault:demo_webhook_token}}' },
+          timeoutMs: 5000,
+          jsonPath: 'markets.CN.day_type',
+          equals: 'trading',
+          onError: 'run'
+        }
+      }
+    ),
+    revision: 4, state: 'ACTIVE', appId: 'finance-briefing', managedByApp: true,
+    contentDigest: `sha256:${hex(64)}`, createdAtMs: NOW - 20 * DAY, updatedAtMs: NOW - 2 * DAY, nextFireAtMs: NOW + 9 * 3_600_000
+  },
+  {
+    schemaVersion: '1',
+    definition: def('release.notes', 'Release notes digest', { kind: 'cron', expression: '0 18 * * 5', timezone: 'Asia/Shanghai' }, 'release-notes'),
+    revision: 2, state: 'ACTIVE', appId: 'release-notes', managedByApp: false,
+    contentDigest: `sha256:${hex(64)}`, createdAtMs: NOW - 12 * DAY, updatedAtMs: NOW - 5 * DAY, nextFireAtMs: NOW + 2 * DAY
+  },
+  {
+    schemaVersion: '1',
+    definition: def('sync.hourly', 'Hourly data sync', { kind: 'interval', everyMs: 3_600_000 }, 'data-sync'),
+    revision: 7, state: 'ACTIVE', appId: 'data-sync', managedByApp: false,
+    contentDigest: `sha256:${hex(64)}`, createdAtMs: NOW - 30 * DAY, updatedAtMs: NOW - DAY, nextFireAtMs: NOW + 1_200_000
+  },
+  {
+    schemaVersion: '1',
+    definition: def('incident.weekly', 'Weekly incident review', { kind: 'cron', expression: '0 10 * * 1', timezone: 'UTC' }, 'incident-summary'),
+    revision: 1, state: 'PAUSED', appId: 'incident-summary', managedByApp: false,
+    contentDigest: `sha256:${hex(64)}`, createdAtMs: NOW - 8 * DAY, updatedAtMs: NOW - 3 * DAY
+  }
 ];
 export const mockTriggers: Record<string, ScheduleTriggerEvent[]> = Object.fromEntries(mockSchedules.map((s) => [s.definition.scheduleId, Array.from({ length: 28 }, (_, i) => {
   const r = rnd();
@@ -144,6 +189,7 @@ const manifestFor = (appId: string, version: string): AppManifest => ({
   description: 'Daily cross-market briefing generated from FX and index data sources.',
   entry: 'prompts/system.md',
   modelRoute: { provider: 'minimax-cn', model: 'MiniMax-M3' },
+  budgets: { maxTokens: 120_000, maxTurns: 12, maxToolCalls: 24 },
   skillRefs: ['skill://finance-brief/v1'],
   capabilityRefs: ['capability://web-snapshot-reader/v1'],
   inputs: [
@@ -152,7 +198,56 @@ const manifestFor = (appId: string, version: string): AppManifest => ({
     { name: 'region', type: 'string', required: false, enum: ['us', 'eu', 'asia'] }
   ],
   dataSources: [{ name: 'fx-rates', url: 'https://api.frankfurter.dev/v1/latest' }],
-  tasks: [{ name: appId, entry: 'prompts/system.md' }]
+  tasks: appId === 'finance-briefing'
+    ? [
+        {
+          name: 'market-brief',
+          description: 'Pre-market Asia FX & index decision brief on CN trading days.',
+          entry: 'prompts/market-brief.md',
+          references: ['references/brief-writing-guide.md', 'references/market-schema.md'],
+          inputs: [{ name: 'region', type: 'string', required: false, enum: ['us', 'eu', 'asia'], default: 'asia' }],
+          budgets: { maxTokens: 150_000, maxTurns: 14, maxToolCalls: 20 },
+          defaultSchedule: {
+            scheduleId: 'finance.morning',
+            displayName: 'Morning finance brief',
+            enabled: true,
+            trigger: { kind: 'cron', expression: '30 8 * * 1-5', timezone: 'Asia/Shanghai' },
+            overlapPolicy: 'SKIP',
+            misfirePolicy: 'CATCH_UP_ONE',
+            budgetRunsPerDay: 48,
+            params: { region: 'asia' },
+            preflight: {
+              kind: 'http-json',
+              url: '{{env:MARKET_API_URL}}/api/market/global',
+              method: 'GET',
+              headers: { Authorization: 'Bearer {{vault:demo_webhook_token}}' },
+              timeoutMs: 5000,
+              jsonPath: 'markets.CN.day_type',
+              equals: 'trading',
+              onError: 'run'
+            }
+          }
+        },
+        {
+          name: 'close-review',
+          description: 'Post-close portfolio and risk checklist review.',
+          entry: 'prompts/close-review.md',
+          references: ['references/brief-writing-guide.md'],
+          inputs: [{ name: 'lookback_days', type: 'number', required: false, default: 5 }],
+          budgets: { maxTokens: 200_000, maxTurns: 18, maxToolCalls: 32 },
+          defaultSchedule: {
+            scheduleId: 'finance.close-review',
+            displayName: 'Post-close review',
+            enabled: true,
+            trigger: { kind: 'cron', expression: '15 16 * * 1-5', timezone: 'Asia/Shanghai' },
+            overlapPolicy: 'SKIP',
+            misfirePolicy: 'SKIP',
+            budgetRunsPerDay: 12,
+            params: { lookback_days: 5 }
+          }
+        }
+      ]
+    : [{ name: appId, entry: 'prompts/system.md' }]
 });
 
 const sourceFilesFor = (appId: string, version: string): Record<string, string> => ({
@@ -282,14 +377,19 @@ const taskTypeForApp: Record<string, string> = {
 export const mockAppRuns: Record<string, AppRun[]> = Object.fromEntries(mockApps.map((app) => {
   const releases = releasesFor(app.appId, app.latestVersion);
   const tasks = mockTasks.filter((task) => task.taskType === taskTypeForApp[app.appId]).slice(0, 5);
+  const appTaskNames = app.appId === 'finance-briefing' ? ['market-brief', 'close-review'] : [app.appId];
+  const appSched = mockSchedules.find((s) => s.appId === app.appId);
   const runs: AppRun[] = tasks.map((task, i) => {
     const release = releases[i % releases.length]!;
     const at = String(task.projectionUpdatedAt ?? iso(NOW - i * DAY));
+    const isSchedule = i % 3 === 2;
     return {
       taskId: task.taskId,
       releaseId: release.releaseId,
       releaseVersion: release.packageVersion,
-      source: i % 3 === 2 ? 'schedule' : 'manual',
+      taskName: appTaskNames[i % appTaskNames.length]!,
+      ...(isSchedule && appSched ? { scheduleId: appSched.definition.scheduleId } : {}),
+      source: isSchedule ? 'schedule' : 'manual',
       status: task.status,
       ...(task.projectionFreshness === undefined ? {} : { freshness: String(task.projectionFreshness) }),
       ...(task.status === 'failed' ? { failureCode: 'MODEL_PROVIDER_TIMEOUT' } : {}),
@@ -301,6 +401,7 @@ export const mockAppRuns: Record<string, AppRun[]> = Object.fromEntries(mockApps
     taskId: `pkg-${stableHex(`${app.appId}:pending`, 12)}`,
     releaseId: releases[0]!.releaseId,
     releaseVersion: releases[0]!.packageVersion,
+    taskName: appTaskNames[0]!,
     source: 'manual',
     status: 'pending',
     createdAt: iso(NOW - 2 * 3_600_000)
@@ -391,11 +492,34 @@ function mockRead(path: string, query: MockQuery): unknown {
   r = m(/^\/v1\/apps\/([^/]+)\/runs$/); if (r) {
     const appId = decodeURIComponent(r[1]!);
     if (appSummaryOf(appId) === undefined) return undefined;
-    const runs = mockAppRuns[appId] ?? [];
-    const releaseId = typeof query.releaseId === 'string' ? query.releaseId : undefined;
-    const filtered = releaseId === undefined ? runs : runs.filter((run) => run.releaseId === releaseId);
+    let filtered = mockAppRuns[appId] ?? [];
+    if (typeof query.releaseId === 'string' && query.releaseId) filtered = filtered.filter((run) => run.releaseId === query.releaseId);
+    if (typeof query.task === 'string' && query.task) filtered = filtered.filter((run) => run.taskName === query.task);
+    if (typeof query.scheduleId === 'string' && query.scheduleId) filtered = filtered.filter((run) => run.scheduleId === query.scheduleId);
+    if (typeof query.source === 'string' && query.source) filtered = filtered.filter((run) => run.source === query.source);
     const limit = Number(query.limit ?? 50);
     return { schemaVersion: 'AppRunList.v1', appId, runs: Number.isFinite(limit) && limit > 0 ? filtered.slice(0, limit) : filtered };
+  }
+  r = m(/^\/v1\/apps\/([^/]+)\/schedules$/); if (r) {
+    const appId = decodeURIComponent(r[1]!);
+    if (appSummaryOf(appId) === undefined) return undefined;
+    const schedules = mockSchedules
+      .filter((s) => s.state !== 'DELETED' && s.appId === appId)
+      .map((s) => {
+        const latestTrigger = (mockTriggers[s.definition.scheduleId] ?? [])[0];
+        return { ...s, ...(latestTrigger ? { latestTrigger } : {}) };
+      });
+    return { schemaVersion: 'AppScheduleListResult.v1', appId, schedules };
+  }
+  r = m(/^\/v1\/apps\/([^/]+)\/runtime-env$/); if (r) {
+    const appId = decodeURIComponent(r[1]!);
+    return {
+      tenantId: 'tenant-local',
+      appId,
+      profileId: 'ops-default',
+      override: { envVars: { MARKET_API_URL: 'https://market.example.invalid' }, vaultSecretNames: ['demo_webhook_token'] },
+      updatedAt: iso(NOW - DAY)
+    };
   }
   r = m(/^\/v1\/apps\/([^/]+)\/runs\/([^/]+)$/); if (r) {
     const appId = decodeURIComponent(r[1]!);
@@ -417,7 +541,39 @@ function mockRead(path: string, query: MockQuery): unknown {
   }
   if (p === '/v1/apps') return { schemaVersion: 'AppList.v1', apps: mockApps };
   r = m(/^\/v1\/apps\/([^/]+)$/); if (r) return appDetailFor(decodeURIComponent(r[1]!));
-  if (p === '/v1/schedules') return { schemaVersion: 'ScheduleListResult.v1', schedules: mockSchedules };
+  if (p === '/v1/schedules') {
+    let filtered = mockSchedules.filter((s) => s.state !== 'DELETED');
+    if (typeof query.appId === 'string' && query.appId) filtered = filtered.filter((s) => s.appId === query.appId);
+    if (typeof query.task === 'string' && query.task) filtered = filtered.filter((s) => s.definition.invocation.task === query.task);
+    if (typeof query.state === 'string' && query.state) filtered = filtered.filter((s) => s.state === query.state);
+    return { schemaVersion: 'ScheduleListResult.v1', schedules: filtered };
+  }
+  r = m(/^\/v1\/schedules\/([^/]+)\/runtime-env$/); if (r) {
+    const scheduleId = decodeURIComponent(r[1]!);
+    const sched = mockSchedules.find((s) => s.definition.scheduleId === scheduleId);
+    const inherited = {
+      schemaVersion: 'RuntimeEnvSnapshot.v1',
+      profileId: 'ops-default',
+      harness: { kind: 'native' as const },
+      provider: { connectionId: 'conn-openai', modelId: 'gpt-4o-mini' },
+      skillSlugs: ['finance-brief'],
+      mcpServerIds: [],
+      vaultSecretNames: ['demo_webhook_token'],
+      notify: { channelIds: [], onEvents: ['failed'], enableAgentTool: false, maxAgentAlerts: 5 },
+      capabilities: ['capability://web-snapshot-reader/v1'],
+      envVars: { MARKET_API_URL: 'https://market.example.invalid' },
+      executionPolicy: { permissionMode: 'readonly' as const, maxTurns: 12 }
+    };
+    return {
+      tenantId: 'tenant-local',
+      scheduleId,
+      ...(sched?.appId ? { appId: sched.appId } : {}),
+      override: {},
+      inherited,
+      effective: inherited,
+      updatedAt: null
+    };
+  }
   r = m(/^\/v1\/schedules\/([^/]+)\/triggers$/); if (r) return { schemaVersion: 'ScheduleTriggerHistory.v1', scheduleId: r[1], events: mockTriggers[decodeURIComponent(r[1]!)] ?? [] };
   r = m(/^\/v1\/schedules\/([^/]+)$/); if (r) return mockSchedules.find((s) => s.definition.scheduleId === decodeURIComponent(r![1]!));
   if (p === '/v1/api-stats/overview') return mockApiStatsOverview();
@@ -547,6 +703,50 @@ export function mockSend(method: string, path: string, body?: unknown, query: Mo
     return task;
   }
   if (method === 'POST' && p === '/v1/apps') return createMockApp(body);
+  r = p.match(/^\/v1\/apps\/([^/]+)\/schedules\/sync$/);
+  if (method === 'POST' && r) {
+    const appId = decodeURIComponent(r[1]!);
+    const detail = appDetailFor(appId);
+    if (!detail) throw new MockHttpError(404, 'APP_NOT_FOUND', 'App not found');
+    const latest = detail.releases[0];
+    if (!latest) throw new MockHttpError(404, 'RELEASE_NOT_FOUND', 'No release found');
+    const dryRun = (body as { dryRun?: boolean } | undefined)?.dryRun !== false;
+    const blueprints = (latest.manifest?.tasks ?? []).filter((t) => t.defaultSchedule !== undefined);
+    const create: { scheduleId: string; task: string; initialState: 'ACTIVE' | 'PAUSED' }[] = [];
+    const unchanged: { scheduleId: string; task: string }[] = [];
+    const unmanaged: { scheduleId: string; task: string; reason: string }[] = [];
+    for (const task of blueprints) {
+      const bp = task.defaultSchedule!;
+      const existing = mockSchedules.find((s) => s.definition.scheduleId === bp.scheduleId && s.state !== 'DELETED');
+      if (!existing) create.push({ scheduleId: bp.scheduleId, task: task.name, initialState: bp.enabled ? 'ACTIVE' : 'PAUSED' });
+      else if (!existing.managedByApp) unmanaged.push({ scheduleId: bp.scheduleId, task: task.name, reason: 'existing schedule is manually managed' });
+      else unchanged.push({ scheduleId: bp.scheduleId, task: task.name });
+    }
+    return {
+      schemaVersion: 'AppScheduleSyncResult.v1',
+      appId,
+      releaseId: latest.releaseId,
+      dryRun,
+      create,
+      update: [],
+      unchanged,
+      unmanaged,
+      conflicts: [],
+      ...(dryRun ? {} : { applied: { created: create.map((c) => c.scheduleId), updated: [] } })
+    };
+  }
+  r = p.match(/^\/v1\/schedules\/([^/]+)\/trigger$/);
+  if (method === 'POST' && r) {
+    const scheduleId = decodeURIComponent(r[1]!);
+    const sched = mockSchedules.find((s) => s.definition.scheduleId === scheduleId);
+    if (!sched) throw new MockHttpError(404, 'SCHEDULE_NOT_FOUND', 'Schedule not found');
+    if (sched.state === 'PAUSED') throw new MockHttpError(409, 'SCHEDULE_PAUSED', 'Schedule is paused');
+    return { schemaVersion: 'ScheduleTriggerResult.v1', scheduleId, status: 'triggered', triggeredAt: iso(Date.now()) };
+  }
+  r = p.match(/^\/v1\/schedules\/([^/]+)\/runtime-env$/);
+  if (method === 'DELETE' && r) return { deleted: true, scheduleId: decodeURIComponent(r[1]!) };
+  r = p.match(/^\/v1\/apps\/([^/]+)\/runtime-env$/);
+  if (method === 'DELETE' && r) return { deleted: true, appId: decodeURIComponent(r[1]!) };
   r = p.match(/^\/v1\/apps\/([^/]+)\/draft$/);
   if (method === 'PUT' && r) return putMockDraft(decodeURIComponent(r[1]!), body);
   r = p.match(/^\/v1\/apps\/([^/]+)\/releases$/);

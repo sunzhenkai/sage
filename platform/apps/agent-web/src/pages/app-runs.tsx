@@ -9,7 +9,7 @@ import { RunLogs } from '@/components/bui/run-logs';
 import { PageContent, PageDescription, Quiet, Section } from '@/components/layout/page';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ListRow, RowId, RowTitle } from '@/components/ui/list';
+import { ListRow, Pill, RowId, RowTitle } from '@/components/ui/list';
 import { ErrorState, Loading, Mono } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
@@ -77,7 +77,18 @@ export function AppRunDetailPage() {
                 {run.description ? <ListRow><RowId>{t('apps.runDetail.taskDescription')}</RowId><RowTitle><span className="whitespace-pre-wrap">{run.description}</span></RowTitle></ListRow> : null}
                 <ListRow><RowId>{t('apps.runDetail.status')}</RowId><RowTitle><StatusBadge status={run.status} /></RowTitle></ListRow>
                 <ListRow><RowId>{t('apps.runDetail.version')}</RowId><RowTitle><Mono>{run.releaseVersion === undefined ? '—' : `v${run.releaseVersion}`}</Mono></RowTitle></ListRow>
+                {run.taskName ? <ListRow><RowId>{t('apps.runDetail.subtask')}</RowId><RowTitle><Pill color="var(--violet)">{run.taskName}</Pill></RowTitle></ListRow> : null}
                 <ListRow><RowId>{t('apps.runDetail.source')}</RowId><RowTitle>{run.source === 'schedule' ? t('apps.detail.sourceSchedule') : t('apps.detail.sourceManual')}</RowTitle></ListRow>
+                {run.scheduleId ? (
+                  <ListRow>
+                    <RowId>{t('apps.runDetail.schedule')}</RowId>
+                    <RowTitle>
+                      <Link className="text-accent-ink hover:underline" to={`/schedules/${encodeURIComponent(run.scheduleId)}`}>
+                        <Mono>{run.scheduleId}</Mono>
+                      </Link>
+                    </RowTitle>
+                  </ListRow>
+                ) : null}
                 <ListRow><RowId>{t('apps.runDetail.task')}</RowId><RowTitle><Mono className="break-all">{run.taskId}</Mono></RowTitle></ListRow>
                 <ListRow><RowId>{t('apps.runDetail.created')}</RowId><RowTitle>{formatTime(run.createdAt)}</RowTitle></ListRow>
                 <ListRow><RowId>{t('apps.runDetail.updated')}</RowId><RowTitle>{formatTime(run.updatedAt)}</RowTitle></ListRow>
