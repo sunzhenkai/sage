@@ -84,6 +84,71 @@ describe('resolveRuntimeEnv', () => {
     });
   });
 
+  it('merges five layers losslessly via overrideLayers (global -> profile -> app -> schedule -> run)', () => {
+    const snapshot = resolveRuntimeEnv({
+      globalDefaults: { harnessKind: 'native', providerConnectionId: 'conn-global', modelId: 'model-global' },
+      profile: {
+        id: 'prof-base',
+        config: {
+          harness: { kind: 'acp', acpAgentId: 'kimi' },
+          vaultSecretNames: ['BASE_SECRET'],
+          envVars: { BASE: '1', SHARED: 'profile' },
+          executionPolicy: { permissionMode: 'allow_all', maxTurns: 20, timeoutMs: 300_000 },
+        },
+      },
+      overrideLayers: [
+        {
+          vaultSecretNames: ['KIMI_API_KEY', 'VANTA_API_KEY'],
+          skillSlugs: ['vanta-skill'],
+          mcpServerIds: ['mcp-data'],
+          capabilities: ['capability://web-tools/v1'],
+          notify: { channelIds: ['ch-feishu'], onEvents: ['failed', 'timeout'], enableAgentTool: true, maxAgentAlerts: 4 },
+          envVars: { SHARED: 'app', VANTA_BASE_URL: 'https://vanta.example.invalid' },
+          executionPolicy: { maxToolCalls: 40, maxTokens: 2_000_000 },
+        },
+        {
+          envVars: { TASK_WINDOW: 'premarket' },
+          notify: { onEvents: ['succeeded', 'failed'] },
+          executionPolicy: { maxTurns: 12 },
+        },
+      ],
+      runOverride: {
+        envVars: { RUN_TAG: 'manual-check' },
+      },
+    });
+
+    expect(snapshot).toEqual({
+      schemaVersion: 'RuntimeEnvSnapshot.v1',
+      profileId: 'prof-base',
+      harness: { kind: 'acp', acpAgentId: 'kimi' },
+      provider: { connectionId: 'conn-global', modelId: 'model-global' },
+      skillSlugs: ['vanta-skill'],
+      mcpServerIds: ['mcp-data'],
+      vaultSecretNames: ['KIMI_API_KEY', 'VANTA_API_KEY'],
+      capabilities: ['capability://web-tools/v1'],
+      notify: {
+        channelIds: ['ch-feishu'],
+        onEvents: ['succeeded', 'failed'],
+        enableAgentTool: true,
+        maxAgentAlerts: 4,
+      },
+      envVars: {
+        BASE: '1',
+        SHARED: 'app',
+        VANTA_BASE_URL: 'https://vanta.example.invalid',
+        TASK_WINDOW: 'premarket',
+        RUN_TAG: 'manual-check',
+      },
+      executionPolicy: {
+        permissionMode: 'allow_all',
+        maxTurns: 12,
+        maxToolCalls: 40,
+        maxTokens: 2_000_000,
+        timeoutMs: 300_000,
+      },
+    });
+  });
+
   it('clears lower modelId when overriding provider connectionId without explicit modelId', () => {
     const snapshot = resolveRuntimeEnv({
       globalDefaults: { providerConnectionId: 'conn-1', modelId: 'gpt-4o' },

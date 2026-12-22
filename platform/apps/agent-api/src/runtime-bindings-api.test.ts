@@ -89,4 +89,49 @@ describe('runtime-bindings-api', () => {
     expect(delSched.statusCode).toBe(200);
     expect(delSched.json().deleted).toBe(true);
   });
+
+  it('returns inherited and effective preview on GET /v1/schedules/:id/runtime-env and resets on DELETE', async () => {
+    const store = new InMemoryBindingsStore();
+    const app = Fastify();
+    registerRuntimeBindingsRoutes(app, {
+      tenantId: 'tenant-local',
+      appBindings: store,
+      scheduleBindings: store,
+      resolveScheduleAppId: async (_t, id) => (id === 'sched-1' ? 'demo-app' : undefined),
+      authenticator: auth,
+    });
+
+    await app.inject({
+      method: 'PUT',
+      url: '/v1/apps/demo-app/runtime-env',
+      payload: { override: { vaultSecretNames: ['SECRET_A'], envVars: { MODE: 'app' }, executionPolicy: { maxToolCalls: 24 } } },
+    });
+    await app.inject({
+      method: 'PUT',
+      url: '/v1/schedules/sched-1/runtime-env',
+      payload: { override: { envVars: { SLOT: 'morning' }, executionPolicy: { maxTurns: 10 } } },
+    });
+
+    const before = await app.inject({ method: 'GET', url: '/v1/schedules/sched-1/runtime-env' });
+    expect(before.statusCode).toBe(200);
+    expect(before.json()).toMatchObject({
+      scheduleId: 'sched-1',
+      appId: 'demo-app',
+      inherited: {
+        vaultSecretNames: ['SECRET_A'],
+        envVars: { MODE: 'app' },
+        executionPolicy: { maxToolCalls: 24 },
+      },
+      effective: {
+        vaultSecretNames: ['SECRET_A'],
+        envVars: { MODE: 'app', SLOT: 'morning' },
+        executionPolicy: { maxToolCalls: 24, maxTurns: 10 },
+      },
+    });
+
+    await app.inject({ method: 'DELETE', url: '/v1/schedules/sched-1/runtime-env' });
+    const after = await app.inject({ method: 'GET', url: '/v1/schedules/sched-1/runtime-env' });
+    expect(after.statusCode).toBe(200);
+    expect(after.json().effective).toEqual(after.json().inherited);
+  });
 });

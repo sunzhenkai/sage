@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import { Value } from 'typebox/value';
 import {
   assemblePackageInput,
   admitPackageRun,
   packageRunInputDigest,
+  resolveEffectiveTaskConfig,
+  validateAndResolveTaskParams,
   type AdmissionAuditOutboxPortV1,
   type AdmissionAuditRecordV1,
   type AdmissionIdempotencyRecordV1,
@@ -141,7 +144,6 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
   app.post<{ Params: { releaseId: string }; Body: CreatePackageRunRequest }>(
     '/v1/releases/:releaseId/runs',
     {
-      schema: { body: CreatePackageRunRequestSchema },
       preValidation: async (request, reply) => {
         // 自由文本 input 已移除：出现即 410，指引改用声明参数或 Chat promotion。
         if (request.body !== null && typeof request.body === 'object' && !Array.isArray(request.body) && 'input' in (request.body as Record<string, unknown>)) {
@@ -149,6 +151,10 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
         }
         const rejected = rejectedRunFields(request.body);
         if (rejected.length > 0) return sendError(reply, 400, 'PACKAGE_RUN_UNTRUSTED_FIELD', `Untrusted fields rejected: ${rejected.join(',')}`);
+        // 使用 TypeBox 严格无强转校验（避免 Fastify 默认 AJV coerceTypes 将 number 强转为 string）。
+        if (!Value.Check(CreatePackageRunRequestSchema, request.body)) {
+          return sendError(reply, 400, 'PACKAGE_RUN_REJECTED', 'Invalid package run request payload');
+        }
       }
     },
     async (request, reply) => {
@@ -178,6 +184,24 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
         const manifest = resolved.lockPayload.manifest;
         if (manifest === undefined) return sendError(reply, 409, 'PACKAGE_RUN_MANIFEST_MISSING', 'Release has no manifest summary');
 
+        // Task 解析：v1/未声明 tasks 的 manifest 视为隐式单任务；多任务未指定或指定不存在即拒绝。
+        const declaredTasks = manifest.tasks ?? [];
+        const requestedTask = request.body.task;
+        let selectedTask: PackageRunTaskDeclaration | undefined = undefined;
+        if (declaredTasks.length > 0) {
+          if (declaredTasks.length > 1 && requestedTask === undefined) {
+            return sendError(reply, 400, 'PACKAGE_PARAMS_INVALID', `Multiple tasks declared; specify one of: ${declaredTasks.map((task) => task.name).join(', ')}`);
+          }
+          selectedTask = requestedTask === undefined ? declaredTasks[0] : declaredTasks.find((task) => task.name === requestedTask);
+          if (requestedTask !== undefined && selectedTask === undefined) {
+            return sendError(reply, 400, 'PACKAGE_PARAMS_INVALID', `Unknown task '${requestedTask}'; available: ${declaredTasks.map((task) => task.name).join(', ')}`);
+          }
+        } else if (requestedTask !== undefined) {
+          return sendError(reply, 400, 'PACKAGE_PARAMS_INVALID', `Release declares no tasks; unexpected task '${requestedTask}'`);
+        }
+
+        const effectiveTask = resolveEffectiveTaskConfig(manifest, selectedTask);
+
         let resolvedRuntimeEnv: ResolvedRuntimeEnvSnapshot | undefined;
         if (request.body.runtimeEnv !== undefined || options.runtimeEnvStores !== undefined) {
           const parsedEnv = parseTaskRuntimeEnvInput(request.body.runtimeEnv);
@@ -203,7 +227,7 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
           }
         }
 
-        // 运行前依赖检查（fail-closed，双来源）：acp 模式无需 LLM provider；否则 manifest modelRoute 优先，
+        // 运行前依赖检查（fail-closed，双来源）：acp 模式无需 LLM provider；否则子任务/顶层 modelRoute 优先，
         // 未匹配回退运行环境绑定或运行 agent 设置默认；皆不可用即拒绝，不物化输入、不创建任务。
         if (resolvedRuntimeEnv?.harness.kind !== 'acp') {
           const settings = options.settingsStore === undefined ? undefined : await options.settingsStore.getRunAgentSettings(options.tenantId);
@@ -211,63 +235,33 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
             ? []
             : await options.providerConnections.listProviderConnections(options.tenantId).catch(() => [] as const);
           const effectiveConnectionId = resolvedRuntimeEnv?.provider.connectionId ?? settings?.providerConnectionId;
-          const resolvedConnection = resolvePackageRunConnection(manifest.modelRoute, registry, effectiveConnectionId);
+          const resolvedConnection = resolvePackageRunConnection(effectiveTask.modelRoute, registry, effectiveConnectionId);
           if (resolvedConnection === undefined) {
             return sendError(reply, 409, 'PROVIDER_DEPENDENCY_MISSING',
-              `Package runs require a workspace provider: no enabled registry entry with a stored credential matches the manifest model route (${manifest.modelRoute.model}${(manifest.modelRoute.fallbacks ?? []).length > 0 ? ` or fallbacks ${(manifest.modelRoute.fallbacks ?? []).join(', ')}` : ''}), and the run agent settings default is ${effectiveConnectionId === undefined ? 'unset' : `pinned to provider connection ${effectiveConnectionId} which is missing, disabled, or has no stored credential`}. Add an enabled workspace provider with a stored credential and select it in run agent settings.`, false);
+              `Package runs require a workspace provider: no enabled registry entry with a stored credential matches the manifest model route (${effectiveTask.modelRoute.model}${(effectiveTask.modelRoute.fallbacks ?? []).length > 0 ? ` or fallbacks ${(effectiveTask.modelRoute.fallbacks ?? []).join(', ')}` : ''}), and the run agent settings default is ${effectiveConnectionId === undefined ? 'unset' : `pinned to provider connection ${effectiveConnectionId} which is missing, disabled, or has no stored credential`}. Add an enabled workspace provider with a stored credential and select it in run agent settings.`, false);
           }
         }
         const assets = (resolved.lockPayload.assets ?? []).filter((asset) => typeof asset.content === 'string');
-        const entry = assets.find((asset) => asset.relativePath === manifest.entry);
-        const references = assets.filter((asset) => asset.kind === 'reference');
-        if (entry === undefined) return sendError(reply, 409, 'PACKAGE_RUN_ENTRY_MISSING', 'Release has no entry prompt content');
+        const entry = assets.find((asset) => asset.relativePath === effectiveTask.entry);
+        const allReferences = assets.filter((asset) => asset.kind === 'reference');
+        const references =
+          effectiveTask.references === undefined
+            ? allReferences
+            : allReferences.filter((asset) => effectiveTask.references!.includes(asset.relativePath));
+        if (entry === undefined) return sendError(reply, 409, 'PACKAGE_RUN_ENTRY_MISSING', `Release has no entry prompt content for '${effectiveTask.entry}'`);
 
-        // Task 解析：v1/未声明 tasks 的 manifest 视为隐式单任务；多任务未指定或指定不存在即拒绝。
-        const declaredTasks = manifest.tasks ?? [];
-        const requestedTask = request.body.task;
-        let selectedTask: PackageRunTaskDeclaration | undefined = undefined;
-        if (declaredTasks.length > 0) {
-          if (declaredTasks.length > 1 && requestedTask === undefined) {
-            return sendError(reply, 400, 'PACKAGE_PARAMS_INVALID', `Multiple tasks declared; specify one of: ${declaredTasks.map((task) => task.name).join(', ')}`);
-          }
-          selectedTask = requestedTask === undefined ? declaredTasks[0] : declaredTasks.find((task) => task.name === requestedTask);
-          if (requestedTask !== undefined && selectedTask === undefined) {
-            return sendError(reply, 400, 'PACKAGE_PARAMS_INVALID', `Unknown task '${requestedTask}'; available: ${declaredTasks.map((task) => task.name).join(', ')}`);
-          }
-        } else if (requestedTask !== undefined) {
-          return sendError(reply, 400, 'PACKAGE_PARAMS_INVALID', `Release declares no tasks; unexpected task '${requestedTask}'`);
-        }
-
-        // 参数解析：按 manifest inputs 声明校验（未声明/类型不符/缺必填拒绝），缺省取默认值，再按任务绑定物化。
-        const declaredInputs = manifest.inputs ?? [];
+        // 参数解析：按合并后的有效 inputs 声明校验（未声明/类型不符/缺必填拒绝），缺省取默认值，再按任务绑定物化。
         const providedParams = request.body.params ?? {};
-        const invalidParam = (detail: string): FastifyReply => sendError(reply, 400, 'PACKAGE_PARAMS_INVALID', detail);
-        for (const key of Object.keys(providedParams)) {
-          if (!declaredInputs.some((input) => input.name === key)) return invalidParam(`Unknown param '${key}'; declared inputs: ${declaredInputs.length === 0 ? '(none)' : declaredInputs.map((input) => input.name).join(', ')}`);
+        const paramResult = validateAndResolveTaskParams(effectiveTask.inputs, providedParams, selectedTask);
+        if (paramResult.violations.length > 0) {
+          return sendError(reply, 400, 'PACKAGE_PARAMS_INVALID', paramResult.violations[0]!);
         }
-        const resolvedInputValues = new Map<string, string | number>();
-        for (const declaration of declaredInputs) {
-          const raw = providedParams[declaration.name];
-          if (raw === undefined) {
-            if (declaration.default !== undefined) resolvedInputValues.set(declaration.name, declaration.default);
-            else if (declaration.required) return invalidParam(`Param '${declaration.name}' is required and has no default`);
-            continue;
-          }
-          if (declaration.type === 'number' && typeof raw !== 'number') return invalidParam(`Param '${declaration.name}' must be a number`);
-          if (declaration.type === 'string' && typeof raw !== 'string') return invalidParam(`Param '${declaration.name}' must be a string`);
-          if (declaration.type === 'enum' && !(declaration.enum ?? []).includes(raw)) return invalidParam(`Param '${declaration.name}' must be one of: ${(declaration.enum ?? []).map((value) => String(value)).join(', ')}`);
-          resolvedInputValues.set(declaration.name, raw);
-        }
-        const resolvedParams = (selectedTask?.params ?? [])
-          .map((binding) => binding.from.kind === 'input'
-            ? { name: binding.name, value: resolvedInputValues.get(binding.from.input) }
-            : { name: binding.name, value: binding.from.value })
-          .filter((param): param is { readonly name: string; readonly value: string | number } => param.value !== undefined);
+        const resolvedParams = paramResult.resolvedParams;
 
         // 数据源快照：经受控出口获取；onFailure: fail 的源失败即整体拒绝（fail-closed）。
-        const snapshots = (await fetchPackageSnapshots(manifest.dataSources ?? [], options.snapshotConnector)).snapshots;
+        const snapshots = (await fetchPackageSnapshots(effectiveTask.dataSources, options.snapshotConnector)).snapshots;
 
-        const declaresV2 = declaredTasks.length > 0 || declaredInputs.length > 0 || (manifest.dataSources?.length ?? 0) > 0;
+        const declaresV2 = declaredTasks.length > 0 || effectiveTask.inputs.length > 0 || effectiveTask.dataSources.length > 0;
         const includeSnapshots = declaresV2 || snapshots.length > 0 ? snapshots : undefined;
         const assembled = assemblePackageInput({
           entryPrompt: entry.content,
@@ -284,6 +278,14 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
         const taskId = request.body.taskId ?? `pkg-${randomUUID()}`;
         const runId = `run-${taskId}`;
         const attemptId = `attempt-${taskId}-1`;
+
+        const effectiveManifest: PackageRunManifestSummary = {
+          ...manifest,
+          entry: effectiveTask.entry,
+          modelRoute: effectiveTask.modelRoute,
+          capabilityRefs: effectiveTask.capabilityRefs,
+          ...(effectiveTask.budgets === undefined ? {} : { budgets: effectiveTask.budgets }),
+        };
 
         const admitted = await admitPackageRun({
           tenantId: options.tenantId,
@@ -303,7 +305,7 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
             engineIds: release.compatibility.engineIds,
             kernelContractMajor: release.compatibility.kernelContractMajor,
           },
-          manifest,
+          manifest: effectiveManifest,
           inputDigest,
           admittedAt: now().toISOString(),
           specStore: options.specStore,
@@ -318,8 +320,8 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
           ? undefined
           : assets.find((asset) => asset.relativePath === declaredSchemaRef);
         const declaredFiles = selectedTask?.output.files ?? [];
-        const declaredCapabilities = manifest.capabilityRefs ?? [];
-        const manifestRoute = manifest.modelRoute;
+        const declaredCapabilities = effectiveTask.capabilityRefs;
+        const manifestRoute = effectiveTask.modelRoute;
         const appName = appRecord?.app.name?.trim();
         const runContract = {
           ...(selectedTask === undefined ? {} : { task: selectedTask.name }),
@@ -348,7 +350,7 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
         // taskId/runId/attemptId（存于已提交的 spec），否则调用方拿到的是不存在的幻影 id。
         if (admitted.status === 'admitted') {
           await options.taskStore.writePackageInput(record);
-          const baseSlice = packageRunSliceLimits(manifest.budgets, manifest.capabilityRefs);
+          const baseSlice = packageRunSliceLimits(effectiveTask.budgets, effectiveTask.capabilityRefs);
           const policy = resolvedRuntimeEnv?.executionPolicy;
           const hasPolicyLimits = policy !== undefined && (policy.maxTurns !== undefined || policy.maxToolCalls !== undefined || policy.maxTokens !== undefined || policy.timeoutMs !== undefined);
           const slice = baseSlice === undefined && !hasPolicyLimits

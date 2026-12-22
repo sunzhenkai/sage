@@ -86,7 +86,7 @@ export async function resolveAndFreezeTaskRuntimeEnv(
     throw new RuntimeEnvResolveError(503, 'RUNTIME_PROFILE_STORE_UNAVAILABLE', 'Runtime profile store is unavailable');
   }
 
-  let snapshot = resolveRuntimeEnv({
+  const snapshot = resolveRuntimeEnv({
     globalDefaults: {
       harnessKind: harnix.defaultKind,
       ...(harnix.defaultKind === 'acp' ? { acpAgentId: harnix.acp.defaultAgentId } : {}),
@@ -94,34 +94,9 @@ export async function resolveAndFreezeTaskRuntimeEnv(
       ...(kindCfg?.model ? { modelId: kindCfg.model } : {}),
     },
     ...(profile ? { profile } : {}),
-    ...(appBinding ? { bindingOverride: appBinding.override } : {}),
+    overrideLayers: [appBinding?.override, scheduleBinding?.override],
+    ...(input.runOverride ? { runOverride: input.runOverride } : {}),
   });
-
-  if (scheduleBinding) {
-    snapshot = resolveRuntimeEnv({
-      globalDefaults: {
-        harnessKind: snapshot.harness.kind,
-        ...(snapshot.harness.acpAgentId ? { acpAgentId: snapshot.harness.acpAgentId } : {}),
-        ...(snapshot.provider.connectionId ? { providerConnectionId: snapshot.provider.connectionId } : {}),
-        ...(snapshot.provider.modelId ? { modelId: snapshot.provider.modelId } : {}),
-      },
-      ...(profile ? { profile } : {}),
-      bindingOverride: scheduleBinding.override,
-      ...(input.runOverride ? { runOverride: input.runOverride } : {}),
-    });
-  } else if (input.runOverride) {
-    snapshot = resolveRuntimeEnv({
-      globalDefaults: {
-        harnessKind: harnix.defaultKind,
-        ...(harnix.defaultKind === 'acp' ? { acpAgentId: harnix.acp.defaultAgentId } : {}),
-        ...(settings?.providerConnectionId ? { providerConnectionId: settings.providerConnectionId } : {}),
-        ...(kindCfg?.model ? { modelId: kindCfg.model } : {}),
-      },
-      ...(profile ? { profile } : {}),
-      ...(appBinding ? { bindingOverride: appBinding.override } : {}),
-      runOverride: input.runOverride,
-    });
-  }
 
   // 准入依赖检查
   if (snapshot.harness.kind === 'acp') {
@@ -228,4 +203,74 @@ export async function resolveAndFreezeTaskRuntimeEnv(
   }
 
   return skillDigests ? { ...snapshot, skillDigests } : snapshot;
+}
+
+export interface RuntimeEnvBindingPreview {
+  readonly appId?: string;
+  readonly inherited: ResolvedRuntimeEnvSnapshot;
+  readonly effective: ResolvedRuntimeEnvSnapshot;
+}
+
+/**
+ * 只读预览 Schedule（或 App）合并后的运行时环境：
+ * - inherited：不含 Schedule 自身覆写的继承快照（全局 → Profile → App 绑定）
+ * - effective：5 层完整合并快照（全局 → Profile → App 绑定 → Schedule 绑定）
+ * 永不返回凭据明文，也不因 provider/skill 离线而阻断只读预览。
+ */
+export async function previewScheduleRuntimeEnv(input: {
+  readonly tenantId: string;
+  readonly appId?: string;
+  readonly scheduleId: string;
+  readonly stores: Pick<
+    RuntimeEnvResolverStores,
+    'settingsStore' | 'runtimeProfiles' | 'appBindings' | 'scheduleBindings'
+  >;
+}): Promise<RuntimeEnvBindingPreview> {
+  const { tenantId, stores } = input;
+  const [settings, appBinding, scheduleBinding, defaultProfile] = await Promise.all([
+    stores.settingsStore ? stores.settingsStore.getRunAgentSettings(tenantId) : Promise.resolve(undefined),
+    input.appId && stores.appBindings
+      ? stores.appBindings.getAppRuntimeBinding(tenantId, input.appId)
+      : Promise.resolve(undefined),
+    stores.scheduleBindings
+      ? stores.scheduleBindings.getScheduleRuntimeBinding(tenantId, input.scheduleId)
+      : Promise.resolve(undefined),
+    stores.runtimeProfiles ? stores.runtimeProfiles.getDefaultRuntimeProfile(tenantId) : Promise.resolve(undefined),
+  ]);
+  const harnix = resolveStoredHarnixSettings(settings?.harnixSettings, settings?.providerConnectionId);
+  const kindCfg = harnix.defaultKind === 'pi' ? harnix.pi : harnix.defaultKind === 'native' ? harnix.native : undefined;
+  const globalDefaults = {
+    harnessKind: harnix.defaultKind,
+    ...(harnix.defaultKind === 'acp' ? { acpAgentId: harnix.acp.defaultAgentId } : {}),
+    ...(settings?.providerConnectionId ? { providerConnectionId: settings.providerConnectionId } : {}),
+    ...(kindCfg?.model ? { modelId: kindCfg.model } : {}),
+  };
+
+  const resolveProfile = async (profileId?: string): Promise<RuntimeProfileRecord | undefined> => {
+    if (!stores.runtimeProfiles) return undefined;
+    if (profileId === undefined) return defaultProfile;
+    return (await stores.runtimeProfiles.getRuntimeProfile(tenantId, profileId)) ?? defaultProfile;
+  };
+
+  const [inheritedProfile, effectiveProfile] = await Promise.all([
+    resolveProfile(appBinding?.profileId),
+    resolveProfile(scheduleBinding?.profileId ?? appBinding?.profileId),
+  ]);
+
+  const inherited = resolveRuntimeEnv({
+    globalDefaults,
+    ...(inheritedProfile ? { profile: inheritedProfile } : {}),
+    overrideLayers: [appBinding?.override],
+  });
+  const effective = resolveRuntimeEnv({
+    globalDefaults,
+    ...(effectiveProfile ? { profile: effectiveProfile } : {}),
+    overrideLayers: [appBinding?.override, scheduleBinding?.override],
+  });
+
+  return {
+    ...(input.appId === undefined ? {} : { appId: input.appId }),
+    inherited,
+    effective,
+  };
 }

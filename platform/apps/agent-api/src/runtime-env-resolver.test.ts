@@ -4,7 +4,11 @@ import type {
   ProviderConnectionRecord,
   RuntimeProfileRecord,
 } from '@sage/task-domain';
-import { RuntimeEnvResolveError, resolveAndFreezeTaskRuntimeEnv } from './runtime-env-resolver.js';
+import {
+  RuntimeEnvResolveError,
+  previewScheduleRuntimeEnv,
+  resolveAndFreezeTaskRuntimeEnv,
+} from './runtime-env-resolver.js';
 
 describe('resolveAndFreezeTaskRuntimeEnv', () => {
   const providerConn: ProviderConnectionRecord = {
@@ -156,5 +160,135 @@ describe('resolveAndFreezeTaskRuntimeEnv', () => {
         },
       })
     ).rejects.toMatchObject({ status: 404, code: 'NOTIFY_CHANNEL_NOT_FOUND' });
+  });
+
+  it('preserves appBinding.override fields when scheduleBinding.override is also present (5-layer merge)', async () => {
+    const appBinding: AppRuntimeBindingRecord = {
+      tenantId: 'tenant-local',
+      appId: 'vanta-app',
+      override: {
+        provider: { connectionId: 'conn-1', modelId: 'gpt-4o' },
+        vaultSecretNames: ['API_SECRET_A', 'API_SECRET_B'],
+        skillSlugs: ['market-skill'],
+        mcpServerIds: ['mcp-market'],
+        capabilities: ['capability://web-tools/v1'],
+        notify: { channelIds: ['ch-alerts'], onEvents: ['failed'], enableAgentTool: true, maxAgentAlerts: 3 },
+        envVars: { APP_ENDPOINT: 'https://api.example.invalid', SHARED: 'from-app' },
+        executionPolicy: { permissionMode: 'allow_all', maxToolCalls: 30, timeoutMs: 180_000 },
+      },
+      updatedAt: '2026-12-22T00:00:00Z',
+    };
+    const scheduleBinding = {
+      tenantId: 'tenant-local',
+      scheduleId: 'sched-premarket',
+      override: {
+        envVars: { SCHEDULE_SLOT: 'premarket', SHARED: 'from-schedule' },
+        executionPolicy: { maxTurns: 8 },
+      },
+      updatedAt: '2026-12-22T00:00:00Z',
+    };
+
+    const stores = {
+      providerConnections: {
+        getProviderConnection: async () => providerConn,
+        listProviderConnections: async () => [providerConn],
+      },
+      appBindings: { getAppRuntimeBinding: async () => appBinding },
+      scheduleBindings: { getScheduleRuntimeBinding: async () => scheduleBinding },
+      runtimeSkills: {
+        getRuntimeSkill: async () => ({
+          tenantId: 'tenant-local',
+          slug: 'market-skill',
+          name: 'Market',
+          description: '',
+          version: '1.0.0',
+          skillMd: '# Market',
+          assets: [],
+          tags: [],
+          sourceKind: 'manual' as const,
+          enabled: true,
+          digest: 'sha256:skill1',
+          createdAt: '2026-12-22T00:00:00Z',
+          updatedAt: '2026-12-22T00:00:00Z',
+        }),
+      },
+      mcpServers: {
+        getMcpServer: async () => ({
+          tenantId: 'tenant-local',
+          id: 'mcp-market',
+          name: 'Market MCP',
+          transport: 'streamable-http' as const,
+          args: [],
+          headersTemplate: {},
+          envTemplate: {},
+          toolAllowlist: [],
+          toolDenylist: [],
+          timeoutMs: 10_000,
+          enabled: true,
+          cachedTools: [],
+          createdAt: '2026-12-22T00:00:00Z',
+          updatedAt: '2026-12-22T00:00:00Z',
+        }),
+      },
+      notificationChannels: {
+        getNotificationChannel: async () => ({
+          tenantId: 'tenant-local',
+          id: 'ch-alerts',
+          name: 'Alerts',
+          kind: 'webhook' as const,
+          config: {},
+          enabled: true,
+          createdAt: '2026-12-22T00:00:00Z',
+          updatedAt: '2026-12-22T00:00:00Z',
+        }),
+      },
+    };
+
+    const snapshot = await resolveAndFreezeTaskRuntimeEnv({
+      tenantId: 'tenant-local',
+      appId: 'vanta-app',
+      scheduleId: 'sched-premarket',
+      runOverride: { envVars: { RUN_FLAG: '1' } },
+      stores,
+    });
+
+    expect(snapshot.vaultSecretNames).toEqual(['API_SECRET_A', 'API_SECRET_B']);
+    expect(snapshot.skillSlugs).toEqual(['market-skill']);
+    expect(snapshot.mcpServerIds).toEqual(['mcp-market']);
+    expect(snapshot.capabilities).toEqual(['capability://web-tools/v1']);
+    expect(snapshot.notify).toEqual({
+      channelIds: ['ch-alerts'],
+      onEvents: ['failed'],
+      enableAgentTool: true,
+      maxAgentAlerts: 3,
+    });
+    expect(snapshot.envVars).toEqual({
+      APP_ENDPOINT: 'https://api.example.invalid',
+      SHARED: 'from-schedule',
+      SCHEDULE_SLOT: 'premarket',
+      RUN_FLAG: '1',
+    });
+    expect(snapshot.executionPolicy).toEqual({
+      permissionMode: 'allow_all',
+      maxToolCalls: 30,
+      timeoutMs: 180_000,
+      maxTurns: 8,
+    });
+
+    const preview = await previewScheduleRuntimeEnv({
+      tenantId: 'tenant-local',
+      appId: 'vanta-app',
+      scheduleId: 'sched-premarket',
+      stores,
+    });
+    expect(preview.appId).toBe('vanta-app');
+    expect(preview.inherited.envVars).toEqual({ APP_ENDPOINT: 'https://api.example.invalid', SHARED: 'from-app' });
+    expect(preview.inherited.executionPolicy.maxTurns).toBeUndefined();
+    expect(preview.effective.envVars).toEqual({
+      APP_ENDPOINT: 'https://api.example.invalid',
+      SHARED: 'from-schedule',
+      SCHEDULE_SLOT: 'premarket',
+    });
+    expect(preview.effective.executionPolicy.maxTurns).toBe(8);
   });
 });

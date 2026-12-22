@@ -38,11 +38,143 @@ export type PackageRunTaskParamBinding =
   | { readonly kind: 'input'; readonly input: string }
   | { readonly kind: 'literal'; readonly value: string | number };
 
+export interface PackageRunSchedulePreflightDeclaration {
+  readonly kind: 'http-json';
+  readonly url: string;
+  readonly method: 'GET' | 'HEAD';
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly timeoutMs: number;
+  readonly jsonPath: string;
+  readonly equals?: string | number | boolean;
+  readonly in?: readonly (string | number | boolean)[];
+  readonly onError: 'run' | 'skip' | 'fail';
+}
+
+export type PackageRunTaskDefaultScheduleTrigger =
+  | { readonly kind: 'cron'; readonly expression: string; readonly timezone: string }
+  | { readonly kind: 'interval'; readonly everyMs: number };
+
+export interface PackageRunTaskDefaultScheduleDeclaration {
+  readonly scheduleId: string;
+  readonly displayName?: string;
+  readonly enabled: boolean;
+  readonly trigger: PackageRunTaskDefaultScheduleTrigger;
+  readonly overlapPolicy: 'SKIP' | 'ALLOW' | 'BUFFER_ONE';
+  readonly misfirePolicy: 'SKIP' | 'CATCH_UP_ONE';
+  readonly budgetRunsPerDay: number;
+  readonly params?: Readonly<Record<string, string | number>>;
+  readonly preflight?: PackageRunSchedulePreflightDeclaration;
+}
+
 export interface PackageRunTaskDeclaration {
   readonly name: string;
+  readonly description?: string;
   readonly entry: string;
+  readonly references?: readonly string[];
+  readonly inputs?: readonly PackageRunInputDeclaration[];
   readonly params: readonly { readonly name: string; readonly from: PackageRunTaskParamBinding }[];
+  readonly budgets?: { readonly maxTokens?: number; readonly maxToolCalls?: number; readonly maxTurns?: number; readonly maxDurationMs?: number };
+  readonly modelRoute?: { readonly provider: string; readonly model: string; readonly fallbacks?: readonly string[] };
+  readonly capabilityRefs?: readonly string[];
+  readonly dataSources?: readonly PackageRunDataSourceDeclaration[];
+  readonly defaultSchedule?: PackageRunTaskDefaultScheduleDeclaration;
   readonly output: { readonly schema?: string; readonly files?: readonly string[] };
+}
+
+export interface EffectiveTaskConfig {
+  readonly entry: string;
+  readonly references?: readonly string[];
+  readonly inputs: readonly PackageRunInputDeclaration[];
+  readonly budgets?: PackageRunManifestSummary['budgets'];
+  readonly modelRoute: PackageRunManifestSummary['modelRoute'];
+  readonly capabilityRefs: readonly string[];
+  readonly dataSources: readonly PackageRunDataSourceDeclaration[];
+}
+
+/** 合并顶层与子任务 inputs：同名参数子任务覆盖顶层，其余保持声明顺序。 */
+export function mergeEffectiveTaskInputs(
+  manifestInputs?: readonly PackageRunInputDeclaration[],
+  taskInputs?: readonly PackageRunInputDeclaration[]
+): readonly PackageRunInputDeclaration[] {
+  const top = manifestInputs ?? [];
+  const sub = taskInputs ?? [];
+  if (sub.length === 0) return top;
+  if (top.length === 0) return sub;
+  const byName = new Map<string, PackageRunInputDeclaration>();
+  for (const decl of top) byName.set(decl.name, decl);
+  for (const decl of sub) byName.set(decl.name, decl);
+  return [...byName.values()];
+}
+
+/** 计算某个子任务的生效配置（缺省字段回落顶层 manifest，预算按字段合并）。 */
+export function resolveEffectiveTaskConfig(
+  manifest: PackageRunManifestSummary,
+  selectedTask?: PackageRunTaskDeclaration
+): EffectiveTaskConfig {
+  const budgets = selectedTask?.budgets === undefined
+    ? manifest.budgets
+    : { ...(manifest.budgets ?? {}), ...selectedTask.budgets };
+  return {
+    entry: selectedTask?.entry ?? manifest.entry,
+    ...(selectedTask?.references === undefined ? {} : { references: selectedTask.references }),
+    inputs: mergeEffectiveTaskInputs(manifest.inputs, selectedTask?.inputs),
+    ...(budgets === undefined ? {} : { budgets }),
+    modelRoute: selectedTask?.modelRoute ?? manifest.modelRoute,
+    capabilityRefs: selectedTask?.capabilityRefs ?? manifest.capabilityRefs,
+    dataSources: selectedTask?.dataSources ?? manifest.dataSources ?? [],
+  };
+}
+
+/** 校验并解析目标子任务的调用入参（支持顶层 + 子任务合并后的 inputs）。 */
+export function validateAndResolveTaskParams(
+  effectiveInputs: readonly PackageRunInputDeclaration[],
+  providedParams: Readonly<Record<string, string | number>>,
+  selectedTask?: PackageRunTaskDeclaration
+): {
+  readonly violations: readonly string[];
+  readonly resolvedParams: readonly { readonly name: string; readonly value: string | number }[];
+} {
+  const violations: string[] = [];
+  for (const key of Object.keys(providedParams)) {
+    if (!effectiveInputs.some((declaration) => declaration.name === key)) {
+      violations.push(
+        `Unknown param '${key}'; declared inputs: ${effectiveInputs.length === 0 ? '(none)' : effectiveInputs.map((d) => d.name).join(', ')}`
+      );
+    }
+  }
+  const resolvedInputValues = new Map<string, string | number>();
+  for (const declaration of effectiveInputs) {
+    const raw = providedParams[declaration.name];
+    if (raw === undefined) {
+      if (declaration.default !== undefined) {
+        resolvedInputValues.set(declaration.name, declaration.default);
+      } else if (declaration.required) {
+        violations.push(`Param '${declaration.name}' is required and has no default`);
+      }
+      continue;
+    }
+    if (declaration.type === 'number' && typeof raw !== 'number') {
+      violations.push(`Param '${declaration.name}' must be a number`);
+      continue;
+    }
+    if (declaration.type === 'string' && typeof raw !== 'string') {
+      violations.push(`Param '${declaration.name}' must be a string`);
+      continue;
+    }
+    if (declaration.type === 'enum' && !(declaration.enum ?? []).includes(raw)) {
+      violations.push(`Param '${declaration.name}' must be one of: ${(declaration.enum ?? []).map((v) => String(v)).join(', ')}`);
+      continue;
+    }
+    resolvedInputValues.set(declaration.name, raw);
+  }
+  const resolvedParams = (selectedTask?.params ?? [])
+    .map((binding) =>
+      binding.from.kind === 'input'
+        ? { name: binding.name, value: resolvedInputValues.get(binding.from.input) }
+        : { name: binding.name, value: binding.from.value }
+    )
+    .filter((param): param is { readonly name: string; readonly value: string | number } => param.value !== undefined);
+  return { violations, resolvedParams };
 }
 
 export interface PackageRunManifestSummary {

@@ -193,6 +193,13 @@ export async function loadSourcePackage(
     if (outputSchema !== undefined && (!foundFiles.has(outputSchema) || classifyEntry(outputSchema) !== 'output-schema')) {
       throw new SourcePackageError('SOURCE_MANIFEST_INVALID', `tasks/${task.name}/output/schema not found: ${outputSchema}`);
     }
+    for (const refPath of task.references ?? []) {
+      const refClass = classifyEntry(refPath);
+      const refIsReference = refClass !== null && typeof refClass === 'object' && refClass.kind === 'reference';
+      if (!foundFiles.has(refPath) || !refIsReference) {
+        throw new SourcePackageError('SOURCE_MANIFEST_INVALID', `tasks/${task.name}/references not found: ${refPath}`);
+      }
+    }
   }
 
   const assets: SourceAssetDescriptor[] = [];

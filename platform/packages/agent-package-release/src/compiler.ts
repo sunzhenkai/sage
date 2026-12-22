@@ -65,10 +65,46 @@ export type NormalizedTaskParamBinding =
   | { readonly kind: 'input'; readonly input: string }
   | { readonly kind: 'literal'; readonly value: string | number };
 
+export interface NormalizedSourceSchedulePreflight {
+  readonly kind: 'http-json';
+  readonly url: string;
+  readonly method: 'GET' | 'HEAD';
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly timeoutMs: number;
+  readonly jsonPath: string;
+  readonly equals?: string | number | boolean;
+  readonly in?: readonly (string | number | boolean)[];
+  readonly onError: 'run' | 'skip' | 'fail';
+}
+
+export type NormalizedSourceTaskDefaultScheduleTrigger =
+  | { readonly kind: 'cron'; readonly expression: string; readonly timezone: string }
+  | { readonly kind: 'interval'; readonly everyMs: number };
+
+export interface NormalizedSourceTaskDefaultSchedule {
+  readonly scheduleId: string;
+  readonly displayName?: string;
+  readonly enabled: boolean;
+  readonly trigger: NormalizedSourceTaskDefaultScheduleTrigger;
+  readonly overlapPolicy: 'SKIP' | 'ALLOW' | 'BUFFER_ONE';
+  readonly misfirePolicy: 'SKIP' | 'CATCH_UP_ONE';
+  readonly budgetRunsPerDay: number;
+  readonly params?: Readonly<Record<string, string | number>>;
+  readonly preflight?: NormalizedSourceSchedulePreflight;
+}
+
 export interface NormalizedSourceTask {
   readonly name: string;
+  readonly description?: string;
   readonly entry: string;
+  readonly references?: readonly string[];
+  readonly inputs?: readonly NormalizedSourceInput[];
   readonly params: readonly { readonly name: string; readonly from: NormalizedTaskParamBinding }[];
+  readonly budgets?: { readonly maxTokens?: number; readonly maxToolCalls?: number; readonly maxTurns?: number; readonly maxDurationMs?: number };
+  readonly modelRoute?: { readonly provider: string; readonly model: string; readonly fallbacks?: readonly string[] };
+  readonly capabilityRefs?: readonly string[];
+  readonly dataSources?: readonly NormalizedSourceDataSource[];
+  readonly defaultSchedule?: NormalizedSourceTaskDefaultSchedule;
   readonly output: { readonly schema?: string; readonly files?: readonly string[] };
 }
 
@@ -91,31 +127,48 @@ export const DEFAULT_TASK_NAME = 'default';
 
 const PARAM_BINDING_PATTERN = /^\$\{inputs\.([a-z][a-z0-9-]{0,63})\}$/;
 
-export function normalizeSourceManifest(manifest: AgentSourceManifest): NormalizedSourceManifest {
-  const inputs: NormalizedSourceInput[] = (manifest.inputs ?? []).map((input) => ({
+const normalizeInputList = (
+  items: NonNullable<AgentSourceManifest['inputs']>
+): NormalizedSourceInput[] =>
+  items.map((input) => ({
     name: input.name,
     type: input.type,
     ...(input.enum === undefined ? {} : { enum: [...input.enum] }),
     ...(input.default === undefined ? {} : { default: input.default }),
     required: input.required ?? false,
   }));
-  const dataSources: NormalizedSourceDataSource[] = (manifest.dataSources ?? []).map((source) => ({
+
+const normalizeDataSourceList = (
+  items: NonNullable<AgentSourceManifest['dataSources']>
+): NormalizedSourceDataSource[] =>
+  items.map((source) => ({
     name: source.name,
     ref: source.ref,
     url: source.url,
     maxBytes: source.maxBytes ?? MAX_SOURCE_DATA_SOURCE_BYTES,
     onFailure: source.onFailure ?? 'fail',
   }));
+
+export function normalizeSourceManifest(manifest: AgentSourceManifest): NormalizedSourceManifest {
+  const inputs: NormalizedSourceInput[] = normalizeInputList(manifest.inputs ?? []);
+  const dataSources: NormalizedSourceDataSource[] = normalizeDataSourceList(manifest.dataSources ?? []);
   const declaredTasks = manifest.tasks ?? [];
   const tasks: NormalizedSourceTask[] = (declaredTasks.length === 0
     ? [{ name: DEFAULT_TASK_NAME }]
     : declaredTasks.map((task) => ({ name: task.name, ...(task.entry === undefined ? {} : { entry: task.entry }) }))
   ).map((task) => {
     const raw = declaredTasks.find((candidate) => candidate.name === task.name);
+    const taskInputs = raw?.inputs === undefined ? undefined : normalizeInputList(raw.inputs);
+    const effectiveInputs = (() => {
+      if (taskInputs === undefined || taskInputs.length === 0) return inputs;
+      const byName = new Map<string, NormalizedSourceInput>(inputs.map((item) => [item.name, item]));
+      for (const item of taskInputs) byName.set(item.name, item);
+      return [...byName.values()];
+    })();
     const params = raw?.params;
     const resolvedParams = params === undefined
-      // 缺省绑定：每个已声明 input 按同名绑定。
-      ? inputs.map((input) => ({ name: input.name, from: { kind: 'input' as const, input: input.name } }))
+      // 缺省绑定：每个有效 input 按同名绑定。
+      ? effectiveInputs.map((input) => ({ name: input.name, from: { kind: 'input' as const, input: input.name } }))
       : Object.entries(params).map(([name, value]) => {
         const binding = typeof value === 'string' ? value.match(PARAM_BINDING_PATTERN) : null;
         return {
@@ -126,10 +179,59 @@ export function normalizeSourceManifest(manifest: AgentSourceManifest): Normaliz
         };
       });
     const output = raw?.output;
+    const taskBudgets = raw?.budgets === undefined
+      ? undefined
+      : { ...(manifest.budgets ?? {}), ...raw.budgets };
+    const taskModelRoute = raw?.modelRoute === undefined
+      ? undefined
+      : {
+          provider: raw.modelRoute.provider,
+          model: raw.modelRoute.model,
+          ...(raw.modelRoute.fallbacks === undefined ? {} : { fallbacks: [...raw.modelRoute.fallbacks] }),
+        };
+    const taskDataSources = raw?.dataSources === undefined ? undefined : normalizeDataSourceList(raw.dataSources);
+    const ds = raw?.defaultSchedule;
+    const defaultSchedule: NormalizedSourceTaskDefaultSchedule | undefined = ds === undefined
+      ? undefined
+      : {
+          scheduleId: ds.scheduleId,
+          ...(ds.displayName === undefined ? {} : { displayName: ds.displayName }),
+          enabled: ds.enabled ?? true,
+          trigger: ds.trigger.kind === 'cron'
+            ? { kind: 'cron', expression: ds.trigger.expression, timezone: ds.trigger.timezone }
+            : { kind: 'interval', everyMs: ds.trigger.everyMs },
+          overlapPolicy: ds.overlapPolicy ?? 'SKIP',
+          misfirePolicy: ds.misfirePolicy ?? 'SKIP',
+          budgetRunsPerDay: ds.budgetRunsPerDay ?? 24,
+          ...(ds.params === undefined ? {} : { params: { ...ds.params } }),
+          ...(ds.preflight === undefined
+            ? {}
+            : {
+                preflight: {
+                  kind: 'http-json',
+                  url: ds.preflight.url,
+                  method: ds.preflight.method ?? 'GET',
+                  ...(ds.preflight.headers === undefined ? {} : { headers: { ...ds.preflight.headers } }),
+                  timeoutMs: ds.preflight.timeoutMs ?? 5_000,
+                  jsonPath: ds.preflight.jsonPath,
+                  ...(ds.preflight.equals === undefined ? {} : { equals: ds.preflight.equals }),
+                  ...(ds.preflight.in === undefined ? {} : { in: [...ds.preflight.in] }),
+                  onError: ds.preflight.onError ?? 'run',
+                },
+              }),
+        };
     return {
       name: task.name,
+      ...(raw?.description === undefined ? {} : { description: raw.description }),
       entry: task.entry ?? manifest.entry,
+      ...(raw?.references === undefined ? {} : { references: [...raw.references] }),
+      ...(taskInputs === undefined ? {} : { inputs: taskInputs }),
       params: resolvedParams,
+      ...(taskBudgets === undefined ? {} : { budgets: taskBudgets }),
+      ...(taskModelRoute === undefined ? {} : { modelRoute: taskModelRoute }),
+      ...(raw?.capabilityRefs === undefined ? {} : { capabilityRefs: [...raw.capabilityRefs] }),
+      ...(taskDataSources === undefined ? {} : { dataSources: taskDataSources }),
+      ...(defaultSchedule === undefined ? {} : { defaultSchedule }),
       output: {
         ...(output?.schema === undefined ? {} : { schema: output.schema }),
         ...(output?.files === undefined ? {} : { files: [...output.files] }),

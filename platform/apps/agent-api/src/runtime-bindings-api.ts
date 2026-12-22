@@ -2,9 +2,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   RUNTIME_PROFILE_ID_PATTERN,
   type AppRuntimeBindingStore,
+  type RunAgentSettingsStore,
   type RuntimeProfileStore,
   type ScheduleRuntimeBindingStore,
 } from '@sage/task-domain';
+import { previewScheduleRuntimeEnv } from './runtime-env-resolver.js';
 import { parseTaskRuntimeEnvInput } from './runtime-profiles-api.js';
 
 export interface RuntimeBindingsPrincipalAuthenticator {
@@ -15,7 +17,10 @@ export interface RegisterRuntimeBindingsRoutesOptions {
   readonly tenantId: string;
   readonly appBindings: AppRuntimeBindingStore;
   readonly scheduleBindings: ScheduleRuntimeBindingStore;
-  readonly runtimeProfiles?: Pick<RuntimeProfileStore, 'getRuntimeProfile'>;
+  readonly runtimeProfiles?: Pick<RuntimeProfileStore, 'getRuntimeProfile' | 'getDefaultRuntimeProfile'>;
+  readonly settingsStore?: Pick<RunAgentSettingsStore, 'getRunAgentSettings'>;
+  /** 可选：根据 scheduleId 反查所属 appId，用于在 GET /v1/schedules/:id/runtime-env 中返回 App 继承预览。 */
+  readonly resolveScheduleAppId?: (tenantId: string, scheduleId: string) => Promise<string | undefined>;
   readonly authenticator: RuntimeBindingsPrincipalAuthenticator;
   readonly now?: () => Date;
 }
@@ -117,14 +122,39 @@ export function registerRuntimeBindingsRoutes(app: FastifyInstance, options: Reg
     return reply.code(200).send({ deleted, appId });
   });
 
-  app.get<{ Params: { scheduleId: string } }>('/v1/schedules/:scheduleId/runtime-env', async (request, reply) => {
+  app.get<{ Params: { scheduleId: string }; Querystring: { appId?: string } }>('/v1/schedules/:scheduleId/runtime-env', async (request, reply) => {
     if (!principalOf(request, reply)) return;
     const { scheduleId } = request.params;
     if (!ID_PATTERN.test(scheduleId)) return sendError(reply, 400, 'SCHEDULE_ID_INVALID', 'Invalid scheduleId');
     const binding = await options.scheduleBindings.getScheduleRuntimeBinding(options.tenantId, scheduleId);
-    return reply.code(200).send(
-      binding ?? { tenantId: options.tenantId, scheduleId, override: {}, updatedAt: null }
-    );
+    const base = binding ?? { tenantId: options.tenantId, scheduleId, override: {}, updatedAt: null };
+    const resolvedAppId =
+      (options.resolveScheduleAppId ? await options.resolveScheduleAppId(options.tenantId, scheduleId).catch(() => undefined) : undefined) ??
+      (typeof request.query.appId === 'string' && ID_PATTERN.test(request.query.appId) ? request.query.appId : undefined);
+    const shouldPreview =
+      options.settingsStore !== undefined ||
+      options.runtimeProfiles !== undefined ||
+      resolvedAppId !== undefined;
+    if (!shouldPreview) {
+      return reply.code(200).send(base);
+    }
+    const preview = await previewScheduleRuntimeEnv({
+      tenantId: options.tenantId,
+      scheduleId,
+      ...(resolvedAppId === undefined ? {} : { appId: resolvedAppId }),
+      stores: {
+        ...(options.settingsStore ? { settingsStore: options.settingsStore } : {}),
+        ...(options.runtimeProfiles ? { runtimeProfiles: options.runtimeProfiles } : {}),
+        appBindings: options.appBindings,
+        scheduleBindings: options.scheduleBindings,
+      },
+    });
+    return reply.code(200).send({
+      ...base,
+      ...(preview.appId === undefined ? {} : { appId: preview.appId }),
+      inherited: preview.inherited,
+      effective: preview.effective,
+    });
   });
 
   app.put<{ Params: { scheduleId: string } }>('/v1/schedules/:scheduleId/runtime-env', async (request, reply) => {

@@ -4,6 +4,7 @@ import type { AgentTaskSpecStorePort, AdapterHealth, ProductionConsumptionLedger
 import { InMemoryScheduleControlStore } from '@sage/local-fakes';
 import type { AdmissionAuditOutboxPortV1, AdmissionAuditRecordV1, AdmissionIdempotencyRecordV1, AdmissionIdempotencyStoreV1, PackageRunManifestSummary, ScheduleDispatchReleaseResolution } from '@sage/agent-run-admission';
 import { createScheduleDispatcherActivities, type DispatcherReleaseResolver } from './schedule-activities.js';
+import { resolveScheduleRuntimeEnvSnapshot } from './schedule-runtime.js';
 
 const definition = (overrides: Partial<ScheduleSnapshot['definition']> = {}): ScheduleSnapshot['definition'] => ({
   schemaVersion: '1', scheduleId: 'daily-brief', tenantId: 'tenant-a',
@@ -250,6 +251,112 @@ describe('schedule dispatcher activities', () => {
     const res = await activities.dispatchScheduleOccurrence(dispatchInput('policy-1'));
     expect(res.outcome).toBe('SUCCEEDED');
     expect(recordedSlices[0]).toMatchObject({ maxTurns: 18, maxTokens: 2_500_000 });
+  });
+
+  it('uses per-task prompt, scoped references, merged inputs, and task budgets on schedule dispatch (v2.1)', async () => {
+    const store = new InMemoryScheduleControlStore();
+    await snapshot(store, {
+      definition: definition({
+        invocation: { task: 'premarket', params: { window: 7, depth: 3 } },
+      }),
+    });
+    const written: Array<{ readonly assembledInput: string; readonly runContract?: unknown }> = [];
+    const slices: unknown[] = [];
+    const richManifest: PackageRunManifestSummary = {
+      ...manifest,
+      budgets: { maxTokens: 40_000, maxToolCalls: 8, maxTurns: 6, maxDurationMs: 30_000 },
+      tasks: [
+        {
+          name: 'premarket',
+          entry: 'prompts/premarket.md',
+          references: ['references/common.md', 'references/premarket.md'],
+          inputs: [{ name: 'depth', type: 'number', required: true }],
+          params: [
+            { name: 'window', from: { kind: 'input', input: 'window' } },
+            { name: 'depth', from: { kind: 'input', input: 'depth' } },
+          ],
+          budgets: { maxTurns: 16, maxDurationMs: 180_000 },
+          modelRoute: { provider: 'openai', model: 'gpt-4o-mini' },
+          capabilityRefs: ['capability://net-probe-readonly/v1'],
+          output: {},
+        },
+      ],
+    };
+    const activities = createScheduleDispatcherActivities({
+      scheduleStore: store,
+      ledger: ledgerOk(),
+      releaseResolver: resolver({
+        resolveRelease: async () => ({
+          ...resolution,
+          manifest: richManifest,
+          entryPrompt: 'TOP_PROMPT',
+          prompts: [
+            { relativePath: 'prompts/system.md', content: 'TOP_PROMPT' },
+            { relativePath: 'prompts/premarket.md', content: 'SUBTASK_PREMARKET_PROMPT' },
+          ],
+          references: [
+            { relativePath: 'references/common.md', content: 'REF_COMMON' },
+            { relativePath: 'references/premarket.md', content: 'REF_PREMARKET' },
+            { relativePath: 'references/eod.md', content: 'REF_EOD_EXCLUDED' },
+          ],
+        }),
+      }),
+      specStore: specStore(),
+      idempotencyStore: idempotencyStore(),
+      auditOutbox: auditOutbox(),
+      writePackageInput: async (record) => {
+        written.push({ assembledInput: record.assembledInput, runContract: record.runContract });
+      },
+      startRun: async (input) => {
+        slices.push(input.slice);
+      },
+      now: () => new Date(10_000),
+    });
+
+    const result = await activities.dispatchScheduleOccurrence(dispatchInput('v21-task-1'));
+    expect(result.outcome).toBe('SUCCEEDED');
+    expect(written[0]?.assembledInput).toContain('SUBTASK_PREMARKET_PROMPT');
+    expect(written[0]?.assembledInput).not.toContain('TOP_PROMPT');
+    expect(written[0]?.assembledInput).toContain('REF_COMMON');
+    expect(written[0]?.assembledInput).toContain('REF_PREMARKET');
+    expect(written[0]?.assembledInput).not.toContain('REF_EOD_EXCLUDED');
+    expect(written[0]?.assembledInput).toContain('depth: 3');
+    expect(written[0]?.runContract).toMatchObject({
+      task: 'premarket',
+      modelRoute: { provider: 'openai', model: 'gpt-4o-mini' },
+      capabilityRefs: ['capability://net-probe-readonly/v1'],
+    });
+    expect(slices[0]).toEqual({ maxTurns: 16, maxToolCalls: 8, maxTokens: 40_000, timeoutMs: 180_000 });
+  });
+
+  it('resolveScheduleRuntimeEnvSnapshot merges 5 layers losslessly in worker dispatcher', () => {
+    const merged = resolveScheduleRuntimeEnvSnapshot({
+      appBinding: {
+        tenantId: 'tenant-a',
+        appId: 'app-1',
+        override: {
+          harness: { kind: 'acp', acpAgentId: 'kimi' },
+          vaultSecretNames: ['KIMI_API_KEY', 'VANTA_API_KEY'],
+          envVars: { VANTA_BASE_URL: 'https://vanta.example.invalid' },
+          notify: { channelIds: ['ch-1'], onEvents: ['failed'], enableAgentTool: true, maxAgentAlerts: 3 },
+          executionPolicy: { permissionMode: 'allow_all', timeoutMs: 600_000 },
+        },
+        updatedAt: '2026-12-22T00:00:00Z',
+      },
+      scheduleBinding: {
+        tenantId: 'tenant-a',
+        scheduleId: 'sched-1',
+        override: {
+          envVars: { WINDOW: 'morning' },
+          executionPolicy: { maxTurns: 12 },
+        },
+        updatedAt: '2026-12-22T00:00:00Z',
+      },
+    });
+    expect(merged?.vaultSecretNames).toEqual(['KIMI_API_KEY', 'VANTA_API_KEY']);
+    expect(merged?.envVars).toEqual({ VANTA_BASE_URL: 'https://vanta.example.invalid', WINDOW: 'morning' });
+    expect(merged?.notify).toEqual({ channelIds: ['ch-1'], onEvents: ['failed'], enableAgentTool: true, maxAgentAlerts: 3 });
+    expect(merged?.executionPolicy).toEqual({ permissionMode: 'allow_all', timeoutMs: 600_000, maxTurns: 12 });
   });
 });
 

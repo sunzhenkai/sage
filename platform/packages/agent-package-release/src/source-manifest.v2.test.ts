@@ -170,4 +170,163 @@ describe('v2 source package loading and compilation', () => {
       'tasks/ghost/entry not found: prompts/missing.md'
     );
   });
+
+  it('validates, normalizes, and compiles v2.1 per-task rich fields while keeping legacy v2 tasks key-stable', async () => {
+    const manifest = withOverrides({
+      budgets: { maxTokens: 50_000, maxTurns: 10 },
+      inputs: [{ name: 'market', type: 'enum', enum: ['CN', 'US'], default: 'CN' }],
+      tasks: [
+        {
+          name: 'premarket',
+          description: 'Pre-market data collection',
+          entry: 'prompts/premarket.md',
+          references: ['references/common.md', 'references/premarket.md'],
+          inputs: [
+            { name: 'market', type: 'enum', enum: ['CN', 'HK', 'US'], default: 'HK' },
+            { name: 'depth', type: 'number', default: 3 },
+          ],
+          budgets: { maxTurns: 20, maxDurationMs: 600_000 },
+          modelRoute: { provider: 'openai', model: 'gpt-4o-mini' },
+          capabilityRefs: ['capability://web-tools/v1'],
+          dataSources: [
+            { name: 'feed', ref: 'capability://web-snapshot-reader/v1', url: 'https://example.invalid/feed' },
+          ],
+          defaultSchedule: {
+            scheduleId: 'demo-premarket',
+            displayName: 'Premarket Brief',
+            trigger: { kind: 'cron', expression: '30 7 * * 1-5', timezone: 'Asia/Shanghai' },
+            params: { market: 'HK', depth: 5 },
+            preflight: {
+              kind: 'http-json',
+              url: '{{env:MARKET_API_BASE}}/api/status',
+              headers: { Authorization: 'Bearer {{vault:API_TOKEN}}' },
+              jsonPath: 'markets.CN.day_type',
+              equals: 'trading',
+            },
+          },
+        },
+        {
+          name: 'legacy-plain',
+        },
+      ],
+    });
+
+    const normalized = normalizeSourceManifest(manifest);
+    const rich = normalized.tasks[0]!;
+    expect(rich.description).toBe('Pre-market data collection');
+    expect(rich.references).toEqual(['references/common.md', 'references/premarket.md']);
+    expect(rich.inputs).toEqual([
+      { name: 'market', type: 'enum', enum: ['CN', 'HK', 'US'], default: 'HK', required: false },
+      { name: 'depth', type: 'number', default: 3, required: false },
+    ]);
+    expect(rich.params).toEqual([
+      { name: 'market', from: { kind: 'input', input: 'market' } },
+      { name: 'depth', from: { kind: 'input', input: 'depth' } },
+    ]);
+    expect(rich.budgets).toEqual({ maxTokens: 50_000, maxTurns: 20, maxDurationMs: 600_000 });
+    expect(rich.modelRoute).toEqual({ provider: 'openai', model: 'gpt-4o-mini' });
+    expect(rich.capabilityRefs).toEqual(['capability://web-tools/v1']);
+    expect(rich.dataSources).toHaveLength(1);
+    expect(rich.defaultSchedule).toMatchObject({
+      scheduleId: 'demo-premarket',
+      enabled: true,
+      overlapPolicy: 'SKIP',
+      misfirePolicy: 'SKIP',
+      budgetRunsPerDay: 24,
+      params: { market: 'HK', depth: 5 },
+      preflight: {
+        kind: 'http-json',
+        method: 'GET',
+        timeoutMs: 5_000,
+        jsonPath: 'markets.CN.day_type',
+        equals: 'trading',
+        onError: 'run',
+      },
+    });
+    // Legacy task without v2.1 fields must not emit extra keys.
+    expect(Object.keys(normalized.tasks[1]!).sort()).toEqual(['entry', 'name', 'output', 'params']);
+
+    // Validation rejections for v2.1 fields:
+    expect(() =>
+      withOverrides({
+        tasks: [
+          {
+            name: 'a',
+            defaultSchedule: { scheduleId: 'dup-id', trigger: { kind: 'interval', everyMs: 60_000 } },
+          },
+          {
+            name: 'b',
+            defaultSchedule: { scheduleId: 'dup-id', trigger: { kind: 'interval', everyMs: 60_000 } },
+          },
+        ],
+      })
+    ).toThrow('/tasks/1/defaultSchedule/scheduleId');
+
+    expect(() =>
+      withOverrides({
+        tasks: [
+          {
+            name: 'a',
+            defaultSchedule: {
+              scheduleId: 'bad-preflight',
+              trigger: { kind: 'interval', everyMs: 60_000 },
+              preflight: {
+                kind: 'http-json',
+                url: 'https://example.invalid/check',
+                jsonPath: 'status',
+                equals: 'ok',
+                in: ['ok'],
+              },
+            },
+          },
+        ],
+      })
+    ).toThrow('/tasks/0/defaultSchedule/preflight/equals');
+
+    expect(() =>
+      withOverrides({
+        tasks: [
+          {
+            name: 'a',
+            defaultSchedule: {
+              scheduleId: 'bad-param',
+              trigger: { kind: 'interval', everyMs: 60_000 },
+              params: { undeclared: 'x' },
+            },
+          },
+        ],
+      })
+    ).toThrow('/tasks/0/defaultSchedule/params/undeclared');
+
+    // loadSourcePackage rejects missing task.references file.
+    const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const dir = await mkdtemp(path.join(tmpdir(), 'sage-v21-refs-'));
+    try {
+      await mkdir(path.join(dir, 'prompts'), { recursive: true });
+      await mkdir(path.join(dir, 'references'), { recursive: true });
+      await writeFile(path.join(dir, 'prompts/system.md'), '# System\n');
+      await writeFile(path.join(dir, 'references/a.md'), '# A\n');
+      await writeFile(
+        path.join(dir, 'app.yaml'),
+        [
+          'schemaVersion: "2"',
+          'id: v21-ref-check',
+          'version: 1.0.0',
+          'description: test',
+          'entry: prompts/system.md',
+          'modelRoute:',
+          '  provider: anthropic',
+          '  model: claude-sonnet-4-5',
+          'tasks:',
+          '  - name: task-a',
+          '    references:',
+          '      - references/missing.md',
+        ].join('\n')
+      );
+      await expect(loadSourcePackage(dir)).rejects.toThrow('tasks/task-a/references not found: references/missing.md');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

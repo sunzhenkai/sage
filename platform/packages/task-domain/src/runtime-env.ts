@@ -250,6 +250,8 @@ export interface ResolveRuntimeEnvInput {
   readonly globalDefaults?: GlobalRuntimeDefaults;
   readonly profile?: Pick<RuntimeProfileRecord, 'id' | 'config'>;
   readonly bindingOverride?: TaskRuntimeEnvInput;
+  /** 有序多层覆写（例如 [appBinding?.override, scheduleBinding?.override]），按序无损叠加。 */
+  readonly overrideLayers?: readonly (TaskRuntimeEnvInput | undefined)[];
   readonly runOverride?: TaskRuntimeEnvInput;
 }
 
@@ -268,13 +270,15 @@ const dedupeStrings = (items: readonly string[] | undefined): readonly string[] 
 };
 
 /**
- * 四层确定性合并：全局默认 → RuntimeProfile → App/Schedule 绑定 → 单次 Run 覆写。
- * 标量覆盖；列表字段若高优先级显式提供则整组替换，否则沿用下层；envVars 浅合并。
+ * 多层确定性合并：全局默认 → RuntimeProfile → App 绑定 → Schedule 绑定（或 overrideLayers）→ 单次 Run 覆写。
+ * 标量与对象字段逐层无损覆盖；列表字段若高优先级显式提供则整组替换，否则沿用下层；envVars 浅合并。
  */
 export function resolveRuntimeEnv(input: ResolveRuntimeEnvInput): ResolvedRuntimeEnvSnapshot {
+  const middleLayers =
+    input.overrideLayers !== undefined ? input.overrideLayers : [input.bindingOverride];
   const layers: readonly (TaskRuntimeEnvInput | undefined)[] = [
     input.profile?.config,
-    input.bindingOverride,
+    ...middleLayers,
     input.runOverride,
   ];
 

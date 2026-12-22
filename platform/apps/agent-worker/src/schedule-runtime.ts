@@ -1,7 +1,15 @@
 import { bundleWorkflowCode, Worker, type NativeConnection, type WorkerStatus } from '@temporalio/worker';
 import { PostgresAgentAuthorityStore, PostgresConsumptionLedger, PostgresScheduleStore } from '@sage/agent-state-postgres';
 import type { AgentTaskSpecStorePort } from '@sage/platform-ports';
-import { resolveRuntimeEnv, TASK_NAMESPACE } from '@sage/task-domain';
+import {
+  resolveRuntimeEnv,
+  TASK_NAMESPACE,
+  type AppRuntimeBindingRecord,
+  type ResolvedRuntimeEnvSnapshot,
+  type RunAgentSettingsRecord,
+  type RuntimeProfileRecord,
+  type ScheduleRuntimeBindingRecord,
+} from '@sage/task-domain';
 import { normalizeHarnixSettings } from '@sage/local-runtime';
 import { buildSnapshotEgressConnector } from '@sage/tool-runtime';
 import { SCHEDULE_DISPATCHER_TASK_QUEUE } from '@sage/temporal-schedules';
@@ -88,6 +96,38 @@ export interface ScheduleDispatcherRuntime {
   readonly shutdown: () => void;
 }
 
+/** 5 层无损合并：全局默认 → Profile → App 绑定 → Schedule 绑定（与 agent-api 共享同一合并规则）。 */
+export function resolveScheduleRuntimeEnvSnapshot(input: {
+  readonly settings?: RunAgentSettingsRecord;
+  readonly profile?: RuntimeProfileRecord;
+  readonly appBinding?: AppRuntimeBindingRecord;
+  readonly scheduleBinding?: ScheduleRuntimeBindingRecord;
+}): ResolvedRuntimeEnvSnapshot | undefined {
+  const { settings, profile, appBinding, scheduleBinding } = input;
+  if (!profile && !appBinding && !scheduleBinding) return undefined;
+  let defaultKind: 'native' | 'pi' | 'acp' = 'native';
+  let acpAgentId: string | undefined;
+  let modelId: string | undefined;
+  if (settings?.harnixSettings) {
+    try {
+      const h = normalizeHarnixSettings(settings.harnixSettings);
+      defaultKind = h.defaultKind;
+      if (h.defaultKind === 'acp') acpAgentId = h.acp.defaultAgentId;
+      else modelId = h[h.defaultKind].model;
+    } catch { /* ignore */ }
+  }
+  return resolveRuntimeEnv({
+    globalDefaults: {
+      harnessKind: defaultKind,
+      ...(acpAgentId ? { acpAgentId } : {}),
+      ...(settings?.providerConnectionId ? { providerConnectionId: settings.providerConnectionId } : {}),
+      ...(modelId ? { modelId } : {}),
+    },
+    ...(profile ? { profile } : {}),
+    overrideLayers: [appBinding?.override, scheduleBinding?.override],
+  });
+}
+
 export async function createScheduleDispatcher(config: ScheduleDispatcherConfig, tasks: PostgresTaskStore, native: NativeConnection): Promise<ScheduleDispatcherRuntime> {
   const scheduleStore = new PostgresScheduleStore({ connectionString: config.postgresUrl });
   const ledger = new PostgresConsumptionLedger({ connectionString: config.postgresUrl });
@@ -119,41 +159,12 @@ export async function createScheduleDispatcher(config: ScheduleDispatcherConfig,
       ]);
       const profileId = scheduleBinding?.profileId ?? appBinding?.profileId;
       const profile = profileId ? await tasks.getRuntimeProfile(tenantId, profileId) : defaultProfile;
-      if (!profile && !appBinding && !scheduleBinding) return undefined;
-      let defaultKind: 'native' | 'pi' | 'acp' = 'native';
-      let acpAgentId: string | undefined;
-      let modelId: string | undefined;
-      if (settings?.harnixSettings) {
-        try {
-          const h = normalizeHarnixSettings(settings.harnixSettings);
-          defaultKind = h.defaultKind;
-          if (h.defaultKind === 'acp') acpAgentId = h.acp.defaultAgentId;
-          else modelId = h[h.defaultKind].model;
-        } catch { /* ignore */ }
-      }
-      let snapshot = resolveRuntimeEnv({
-        globalDefaults: {
-          harnessKind: defaultKind,
-          ...(acpAgentId ? { acpAgentId } : {}),
-          ...(settings?.providerConnectionId ? { providerConnectionId: settings.providerConnectionId } : {}),
-          ...(modelId ? { modelId } : {}),
-        },
+      return resolveScheduleRuntimeEnvSnapshot({
+        ...(settings ? { settings } : {}),
         ...(profile ? { profile } : {}),
-        ...(appBinding ? { bindingOverride: appBinding.override } : {}),
+        ...(appBinding ? { appBinding } : {}),
+        ...(scheduleBinding ? { scheduleBinding } : {}),
       });
-      if (scheduleBinding) {
-        snapshot = resolveRuntimeEnv({
-          globalDefaults: {
-            harnessKind: snapshot.harness.kind,
-            ...(snapshot.harness.acpAgentId ? { acpAgentId: snapshot.harness.acpAgentId } : {}),
-            ...(snapshot.provider.connectionId ? { providerConnectionId: snapshot.provider.connectionId } : {}),
-            ...(snapshot.provider.modelId ? { modelId: snapshot.provider.modelId } : {}),
-          },
-          ...(profile ? { profile } : {}),
-          bindingOverride: scheduleBinding.override,
-        });
-      }
-      return snapshot;
     },
     startRun: httpScheduleRunStarter(config),
     now: () => new Date()

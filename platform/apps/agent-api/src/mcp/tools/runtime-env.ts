@@ -172,6 +172,12 @@ export const runtimeBindingTools: readonly ToolDef[] = [
     }),
   },
   {
+    name: 'schedule_runtime_env_delete',
+    description: 'Remove runtime environment override for a Schedule so it inherits App and Profile defaults.',
+    schema: { scheduleId: z.string().min(1).max(128) },
+    build: (a) => ({ method: 'DELETE', path: `/v1/schedules/${encodeURIComponent(String(a.scheduleId ?? ''))}/runtime-env` }),
+  },
+  {
     name: 'task_create_adhoc',
     description: 'Create and start a standalone one-off background task with optional runtimeEnv.',
     schema: {

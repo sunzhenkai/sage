@@ -8,6 +8,8 @@ import {
   MAX_PACKAGE_MAX_TOKENS,
   packageRunIdempotencyKey,
   packageRunInputDigest,
+  resolveEffectiveTaskConfig,
+  validateAndResolveTaskParams,
   type PackageRunDataSourceDeclaration,
   type PackageRunManifestSummary,
 } from './release-run.js';
@@ -78,6 +80,8 @@ export interface ScheduleDispatchReleaseResolution {
   readonly release: ScheduleReleaseView;
   readonly manifest: PackageRunManifestSummary;
   readonly entryPrompt: string;
+  /** 可选：包内全部 prompt 资产（供多子任务按 task.entry 精确解析提示词）。 */
+  readonly prompts?: readonly { readonly relativePath: string; readonly content: string }[];
   readonly references: readonly { readonly relativePath: string; readonly content: string }[];
   /** 任务声明 output.schema 的资产原文（输出契约固化随包输入物化）。 */
   readonly declaredSchemaAsset?: { readonly relativePath: string; readonly content: string };
@@ -92,6 +96,8 @@ export interface ScheduleTriggerAdmissionInput {
   readonly release: ScheduleReleaseView;
   readonly manifest: PackageRunManifestSummary;
   readonly entryPrompt: string;
+  /** 可选：包内全部 prompt 资产（当 selectedTask.entry 与顶层 manifest.entry 不同时优先命中）。 */
+  readonly prompts?: readonly { readonly relativePath: string; readonly content: string }[];
   readonly references: readonly { readonly relativePath: string; readonly content: string }[];
   readonly snapshots: readonly PackageInputSnapshot[];
   readonly specStore: AgentTaskSpecStorePort;
@@ -177,36 +183,28 @@ export async function admitScheduleTrigger(input: ScheduleTriggerAdmissionInput)
     throw new ScheduleTriggerAdmissionError('SCHEDULE_BINDING_INCOMPATIBLE', `release ${input.release.releaseId} declares tasks [${declaredTasks.map(task => task.name).join(', ') || '(none)'}]; schedule binds '${invocation.task}'`);
   }
 
-  // 绑定兼容性：固化 params 必须仍在声明 inputs 内且类型合法；缺省取声明默认值。
-  const declaredInputs = manifest.inputs ?? [];
-  const providedParams = invocation.params;
-  for (const key of Object.keys(providedParams)) {
-    if (!declaredInputs.some(declaration => declaration.name === key)) {
-      throw new ScheduleTriggerAdmissionError('SCHEDULE_BINDING_INCOMPATIBLE', `param '${key}' is not declared by release ${input.release.releaseId} (declared: ${declaredInputs.map(declaration => declaration.name).join(', ') || '(none)'})`);
-    }
+  // 绑定兼容性：合并顶层 + 子任务 inputs 校验固化 params 与必填项。
+  const effective = resolveEffectiveTaskConfig(manifest, selectedTask);
+  const { violations, resolvedParams } = validateAndResolveTaskParams(
+    effective.inputs,
+    invocation.params,
+    selectedTask
+  );
+  if (violations.length > 0) {
+    throw new ScheduleTriggerAdmissionError('SCHEDULE_BINDING_INCOMPATIBLE', violations.join('; '));
   }
-  const resolvedInputValues = new Map<string, string | number>();
-  for (const declaration of declaredInputs) {
-    const raw = providedParams[declaration.name];
-    if (raw === undefined) {
-      if (declaration.default !== undefined) resolvedInputValues.set(declaration.name, declaration.default);
-      continue;
-    }
-    if (declaration.type === 'number' && typeof raw !== 'number') throw new ScheduleTriggerAdmissionError('SCHEDULE_BINDING_INCOMPATIBLE', `param '${declaration.name}' must be a number`);
-    if (declaration.type === 'string' && typeof raw !== 'string') throw new ScheduleTriggerAdmissionError('SCHEDULE_BINDING_INCOMPATIBLE', `param '${declaration.name}' must be a string`);
-    if (declaration.type === 'enum' && !(declaration.enum ?? []).includes(raw)) throw new ScheduleTriggerAdmissionError('SCHEDULE_BINDING_INCOMPATIBLE', `param '${declaration.name}' must be one of: ${(declaration.enum ?? []).map(value => String(value)).join(', ')}`);
-    resolvedInputValues.set(declaration.name, raw);
-  }
-  const resolvedParams = (selectedTask.params ?? [])
-    .map(binding => binding.from.kind === 'input'
-      ? { name: binding.name, value: resolvedInputValues.get(binding.from.input) }
-      : { name: binding.name, value: binding.from.value })
-    .filter((param): param is { readonly name: string; readonly value: string | number } => param.value !== undefined);
 
-  const declaresV2 = declaredTasks.length > 0 || declaredInputs.length > 0 || (manifest.dataSources?.length ?? 0) > 0;
+  const effectiveEntryPrompt =
+    input.prompts?.find((prompt) => prompt.relativePath === effective.entry)?.content ?? input.entryPrompt;
+  const scopedReferences =
+    effective.references === undefined
+      ? input.references
+      : input.references.filter((reference) => effective.references!.includes(reference.relativePath));
+
+  const declaresV2 = declaredTasks.length > 0 || effective.inputs.length > 0 || effective.dataSources.length > 0;
   const assembled = assemblePackageInput({
-    entryPrompt: input.entryPrompt,
-    references: input.references.map(reference => ({ relativePath: reference.relativePath, content: reference.content })),
+    entryPrompt: effectiveEntryPrompt,
+    references: scopedReferences.map(reference => ({ relativePath: reference.relativePath, content: reference.content })),
     userInput: '',
     ...(input.snapshots.length > 0 || declaresV2 ? { snapshots: input.snapshots } : {}),
     ...(declaresV2 ? { params: resolvedParams } : {})
@@ -220,6 +218,14 @@ export async function admitScheduleTrigger(input: ScheduleTriggerAdmissionInput)
   const runId = `run-${taskId}`;
   const attemptId = `attempt-${taskId}-1`;
   const inputRef = `task-input://package/${encodeURIComponent(input.tenantId)}/${encodeURIComponent(taskId)}` as const;
+
+  const effectiveManifest: PackageRunManifestSummary = {
+    ...manifest,
+    entry: effective.entry,
+    modelRoute: effective.modelRoute,
+    capabilityRefs: effective.capabilityRefs,
+    ...(effective.budgets === undefined ? {} : { budgets: effective.budgets }),
+  };
 
   const admitted = await admitPackageRun({
     tenantId: input.tenantId,
@@ -235,7 +241,7 @@ export async function admitScheduleTrigger(input: ScheduleTriggerAdmissionInput)
       engineIds: input.release.engineIds,
       kernelContractMajor: input.release.kernelContractMajor
     },
-    manifest,
+    manifest: effectiveManifest,
     inputDigest,
     admittedAt: input.now.toISOString(),
     specStore: input.specStore,
@@ -247,8 +253,8 @@ export async function admitScheduleTrigger(input: ScheduleTriggerAdmissionInput)
     const declaredSchemaRef = selectedTask.output.schema;
     const declaredSchemaAsset = declaredSchemaRef === undefined ? undefined : input.references.find(asset => asset.relativePath === declaredSchemaRef);
     const declaredFiles = selectedTask.output.files ?? [];
-    const declaredCapabilities = manifest.capabilityRefs ?? [];
-    const manifestRoute = manifest.modelRoute;
+    const declaredCapabilities = effective.capabilityRefs;
+    const manifestRoute = effective.modelRoute;
     await input.writePackageInput({
       tenantId: input.tenantId, taskId,
       releaseId: input.release.releaseId, releaseDigest: input.release.releaseDigest,
@@ -265,7 +271,7 @@ export async function admitScheduleTrigger(input: ScheduleTriggerAdmissionInput)
         scheduleId: input.occurrence.scheduleId,
       }
     });
-    const slice = scheduleSliceLimits(manifest.budgets, manifest.capabilityRefs, input.executionPolicyOverride);
+    const slice = scheduleSliceLimits(effective.budgets, effective.capabilityRefs, input.executionPolicyOverride);
     await input.startRun({ taskId, inputRef, ...(slice === undefined ? {} : { slice }) });
   }
   const spec = admitted.spec;

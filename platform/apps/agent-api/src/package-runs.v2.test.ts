@@ -342,4 +342,103 @@ describe('package runs v2 admission', () => {
     });
     expect(createdSlices[0]).toEqual({ maxTurns: 10, maxToolCalls: 25, maxTokens: 50_000, timeoutMs: 120_000 });
   });
+
+  it('materializes per-task entry prompt, scoped references, merged inputs, budgets, and modelRoute (v2.1)', async () => {
+    const richAssets = [
+      { relativePath: 'prompts/system.md', kind: 'prompt', content: 'TOP_LEVEL_PROMPT' },
+      { relativePath: 'prompts/premarket.md', kind: 'prompt', content: 'PREMARKET_TASK_PROMPT' },
+      { relativePath: 'references/common.md', kind: 'reference', content: 'COMMON_REF' },
+      { relativePath: 'references/premarket.md', kind: 'reference', content: 'PREMARKET_REF' },
+      { relativePath: 'references/other-task.md', kind: 'reference', content: 'OTHER_TASK_REF' },
+    ];
+    const richManifest = {
+      id: 'multi-task-app',
+      version: '2.1.0',
+      entry: 'prompts/system.md',
+      modelRoute: { provider: 'anthropic', model: 'claude-sonnet-4-5' },
+      skillRefs: [],
+      capabilityRefs: [],
+      budgets: { maxTokens: 50_000, maxTurns: 6, maxToolCalls: 10, maxDurationMs: 60_000 },
+      inputs: [{ name: 'market', type: 'enum', enum: ['CN', 'US'], default: 'CN', required: false }],
+      tasks: [
+        {
+          name: 'premarket',
+          description: 'Premarket analysis',
+          entry: 'prompts/premarket.md',
+          references: ['references/common.md', 'references/premarket.md'],
+          inputs: [{ name: 'lookback', type: 'number', default: 5, required: false }],
+          params: [
+            { name: 'market', from: { kind: 'input', input: 'market' } },
+            { name: 'lookback', from: { kind: 'input', input: 'lookback' } },
+          ],
+          budgets: { maxTurns: 14, maxDurationMs: 240_000 },
+          modelRoute: { provider: 'openai', model: 'gpt-4o-mini' },
+          capabilityRefs: ['capability://net-probe-readonly/v1'],
+          output: {},
+        },
+      ],
+    };
+    const storedInputs: TaskPackageInputRecord[] = [];
+    const createdSlices: unknown[] = [];
+    const app = Fastify({ logger: false, ajv: { customOptions: { removeAdditional: false } } });
+    registerPackageRunsRoutes(app, {
+      tenantId: 'tenant-local',
+      controller: {
+        async create(input) {
+          createdSlices.push(input.slice);
+          return { workflow: { status: 'running' } } as unknown as TaskQueryResult;
+        },
+        async query() { throw new Error('unused'); },
+        async signal() { throw new Error('unused'); },
+        async cancel() { throw new Error('unused'); },
+        async retry() { throw new Error('unused'); }
+      },
+      releaseResolver: {
+        async resolveRelease(_t, releaseId) {
+          if (releaseId !== 'a'.repeat(64)) return undefined;
+          return { release: release as never, lockPayload: { manifest: richManifest as never, assets: richAssets } };
+        }
+      },
+      taskStore: {
+        async writePackageInput(record) { storedInputs.push(record); return { status: 'stored' as const }; },
+        async getPackageInput() { return storedInputs[0]; }
+      },
+      specStore: new InMemoryAgentTaskSpecStore(),
+      settingsStore: {
+        async getRunAgentSettings() {
+          return { tenantId: 'tenant-local', providerConnectionId: 'conn-ok', updatedAt: '2026-08-25T00:00:00.000Z', updatedBy: 'principal://op' };
+        }
+      },
+      providerConnections: {
+        async listProviderConnections() {
+          return [{
+            tenantId: 'tenant-local', id: 'conn-ok', name: 'ok', source: 'user', adapterKind: 'openai-compatible',
+            baseUrl: 'https://api.example', modelId: 'gpt-4o-mini', enabled: true, credentialPresent: true,
+            createdAt: '2026-08-25T00:00:00.000Z', updatedAt: '2026-08-25T00:00:00.000Z'
+          }];
+        },
+        async getProviderConnection() { return undefined; }
+      },
+      authenticator: { authenticateRequest: () => operator },
+      deploymentMode: 'local'
+    });
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/v1/releases/${'a'.repeat(64)}/runs`,
+      payload: { task: 'premarket', params: { lookback: 10 } }
+    });
+    expect(response.statusCode).toBe(202);
+    const stored = storedInputs[0]!;
+    expect(stored.assembledInput).toContain('PREMARKET_TASK_PROMPT');
+    expect(stored.assembledInput).not.toContain('TOP_LEVEL_PROMPT');
+    expect(stored.assembledInput).toContain('COMMON_REF');
+    expect(stored.assembledInput).toContain('PREMARKET_REF');
+    expect(stored.assembledInput).not.toContain('OTHER_TASK_REF');
+    expect(stored.assembledInput).toContain('lookback: 10');
+    expect(stored.assembledInput).toContain('market: CN');
+    expect(stored.runContract?.modelRoute).toEqual({ provider: 'openai', model: 'gpt-4o-mini' });
+    expect(stored.runContract?.capabilityRefs).toEqual(['capability://net-probe-readonly/v1']);
+    expect(createdSlices[0]).toEqual({ maxTurns: 14, maxToolCalls: 10, maxTokens: 50_000, timeoutMs: 240_000 });
+  });
 });

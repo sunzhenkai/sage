@@ -91,7 +91,8 @@ export function createScheduleDispatcherActivities(options: CreateScheduleDispat
           throw new Error(`SCHEDULE_BUDGET_EXHAUSTED: schedule account available ${JSON.stringify(budgetCheck.available)} does not cover ${JSON.stringify(requested)}`);
         }
 
-        const dataSources = resolved.manifest.dataSources ?? [];
+        const selectedTask = (resolved.manifest.tasks ?? []).find((item) => item.name === task);
+        const dataSources = selectedTask?.dataSources ?? resolved.manifest.dataSources ?? [];
         const snapshots = await fetchScheduleInputSnapshots(dataSources, options.snapshotConnector);
         const references = [...resolved.references, ...(resolved.declaredSchemaAsset === undefined ? [] : [resolved.declaredSchemaAsset])];
 
@@ -115,6 +116,7 @@ export function createScheduleDispatcherActivities(options: CreateScheduleDispat
           release: resolved.release,
           manifest: resolved.manifest,
           entryPrompt: resolved.entryPrompt,
+          ...(resolved.prompts === undefined ? {} : { prompts: resolved.prompts }),
           references,
           snapshots,
           specStore: options.specStore,

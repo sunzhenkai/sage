@@ -389,6 +389,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
           release: { releaseRef: release.releaseRef, releaseId: release.releaseId, releaseDigest: release.contentDigest, packageId: release.packageId, packageVersion: release.packageVersion, ownerRef: release.ownerRef, engineIds: release.compatibility.engineIds, kernelContractMajor: release.compatibility.kernelContractMajor },
           ...(manifest === undefined ? {} : { manifest }),
           ...(entry === undefined ? {} : { entryPrompt: entry.content }),
+          prompts: assets.filter((asset) => asset.kind === 'prompt').map((asset) => ({ relativePath: asset.relativePath, content: asset.content })),
           references: assets.filter((asset) => asset.kind === 'reference').map((asset) => ({ relativePath: asset.relativePath, content: asset.content })),
           ...(declaredSchemaAsset === undefined ? {} : { declaredSchemaAsset: { relativePath: declaredSchemaAsset.relativePath, content: declaredSchemaAsset.content } })
         });
@@ -448,7 +449,29 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
     registerNetProbeRulesRoutes(app, { tenantId: config.tenantId, store: tasks, authenticator });
     registerVaultSecretsRoutes(app, { tenantId: config.tenantId, store: tasks, secretBackend, authenticator });
     registerRuntimeProfilesRoutes(app, { tenantId: config.tenantId, store: tasks, settingsStore: tasks, providerConnections: tasks, vaultSecrets: tasks, authenticator });
-    registerRuntimeBindingsRoutes(app, { tenantId: config.tenantId, appBindings: tasks, scheduleBindings: tasks, runtimeProfiles: tasks, authenticator });
+    registerRuntimeBindingsRoutes(app, {
+      tenantId: config.tenantId,
+      appBindings: tasks,
+      scheduleBindings: tasks,
+      runtimeProfiles: tasks,
+      settingsStore: tasks,
+      resolveScheduleAppId: async (tenantId, scheduleId) => {
+        const record = await scheduleStore.getRecord({ tenantId, scheduleId });
+        if (!record) return undefined;
+        const binding = record.definition.releaseBinding;
+        const anchorId =
+          binding.strategy === 'FIXED'
+            ? binding.releaseId
+            : await scheduleStore.getFollowAnchor({ tenantId, scheduleId });
+        if (!anchorId) return undefined;
+        try {
+          return packageStore.resolveImmutableRelease(tenantId, `release://${anchorId}`).release.packageId;
+        } catch {
+          return undefined;
+        }
+      },
+      authenticator,
+    });
     registerSkillsRoutes(app, { tenantId: config.tenantId, store: tasks, authenticator });
     registerMcpServersRoutes(app, { tenantId: config.tenantId, store: tasks, vaultSecrets: tasks, secretBackend, authenticator });
     registerNotifyChannelsRoutes(app, { tenantId: config.tenantId, store: tasks, vaultSecrets: tasks, secretBackend, authenticator });
