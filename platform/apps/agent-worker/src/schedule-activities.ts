@@ -1,7 +1,8 @@
-import type { ProductionConsumptionLedgerPort, ScheduleControlStore, ScheduleSnapshot, ScheduleTriggerEvent } from '@sage/platform-ports';
+import type { ProductionConsumptionLedgerPort, ScheduleControlStore, SchedulePreflightCondition, ScheduleSnapshot, ScheduleTriggerEvent } from '@sage/platform-ports';
 import { admitScheduleTrigger, fetchScheduleInputSnapshots, PackageSnapshotError, type AdmissionAuditOutboxPortV1, type AdmissionIdempotencyStoreV1, type ScheduleDispatchReleaseResolution, type ScheduleSnapshotConnector } from '@sage/agent-run-admission';
 import type { AgentTaskSpecStorePort } from '@sage/platform-ports';
 import type { DispatchScheduleOccurrenceActivityInput, DispatchScheduleOccurrenceActivityResult, ReconcileScheduleOccurrencesActivityInput, ReconcileScheduleOccurrencesActivityResult, ScheduleDispatcherActivities } from '@sage/temporal-schedules';
+import { evaluateSchedulePreflight, type OutboundUrlPolicyOptions, type SchedulePreflightOutcome, type TrustedDnsResolverPort } from '@sage/tool-runtime';
 import { recordScheduleTriggerSignal, type AgentObservability } from '@sage/observability';
 
 /**
@@ -27,6 +28,15 @@ export interface CreateScheduleDispatcherActivitiesOptions {
   readonly auditOutbox: AdmissionAuditOutboxPortV1;
   readonly writePackageInput: (record: Parameters<Parameters<typeof admitScheduleTrigger>[0]['writePackageInput']>[0] & { readonly resolvedRuntimeEnv?: unknown }) => Promise<void>;
   readonly resolveRuntimeEnv?: (input: { readonly tenantId: string; readonly scheduleId: string; readonly appId: string }) => Promise<unknown>;
+  /** 可选：Pre-flight 条件守卫使用的出站 SSRF 策略与 Vault 解密器（也可注入自定义 evaluatePreflight 便于单测）。 */
+  readonly preflightOutboundPolicy?: OutboundUrlPolicyOptions & { readonly dns?: TrustedDnsResolverPort };
+  readonly resolveVaultSecret?: (tenantId: string, name: string) => Promise<string | undefined>;
+  readonly evaluatePreflight?: (input: {
+    readonly tenantId: string;
+    readonly scheduleId: string;
+    readonly preflight: SchedulePreflightCondition;
+    readonly envVars?: Readonly<Record<string, string>>;
+  }) => Promise<SchedulePreflightOutcome>;
   readonly startRun: (input: { readonly taskId: string; readonly inputRef: string; readonly slice?: { readonly maxTurns: number; readonly maxToolCalls: number; readonly maxTokens: number; readonly timeoutMs: number } }) => Promise<void>;
   /** 对账用：设施侧 miss/overlap 计数（cron 触发规则的差集辅助证据）。 */
   readonly facilityCounters?: (ref: { readonly tenantId: string; readonly scheduleId: string }) => Promise<{ readonly missedCatchup: number; readonly skippedOverlap: number } | undefined>;
@@ -77,6 +87,68 @@ export function createScheduleDispatcherActivities(options: CreateScheduleDispat
           throw new Error(`SCHEDULE_BINDING_DRIFTED: release ${binding.releaseId} digest ${resolved.release.releaseDigest} != pinned ${binding.contentDigest}`);
         }
 
+        const resolvedRuntimeEnv = options.resolveRuntimeEnv
+          ? await options.resolveRuntimeEnv({ tenantId: ref.tenantId, scheduleId: ref.scheduleId, appId: resolved.release.packageId })
+          : undefined;
+        const runtimeEnvObj = resolvedRuntimeEnv as
+          | {
+              readonly envVars?: Readonly<Record<string, string>>;
+              readonly executionPolicy?: {
+                readonly maxTurns?: number;
+                readonly maxToolCalls?: number;
+                readonly maxTokens?: number;
+                readonly timeoutMs?: number;
+              };
+            }
+          | undefined;
+
+        // 零 LLM Pre-flight 条件守卫：位于 resolveRuntimeEnv 之后、预算预检与准入之前；
+        // 不满足条件时记 SKIPPED (PREFLIGHT_CONDITION_UNMET)，零 LLM 消耗且不扣减 runs 预算。
+        if (snapshot.definition.preflight !== undefined) {
+          const preflight = snapshot.definition.preflight;
+          const outcome = options.evaluatePreflight
+            ? await options.evaluatePreflight({
+                tenantId: ref.tenantId,
+                scheduleId: ref.scheduleId,
+                preflight,
+                ...(runtimeEnvObj?.envVars === undefined ? {} : { envVars: runtimeEnvObj.envVars }),
+              })
+            : await evaluateSchedulePreflight({
+                preflight,
+                ...(runtimeEnvObj?.envVars === undefined ? {} : { envVars: runtimeEnvObj.envVars }),
+                ...(options.resolveVaultSecret === undefined
+                  ? {}
+                  : { resolveVaultSecret: (name) => options.resolveVaultSecret!(ref.tenantId, name) }),
+                outboundPolicy: options.preflightOutboundPolicy ?? {
+                  deploymentMode: 'local',
+                  allowHttpInLocal: true,
+                },
+              });
+          if (outcome.decision === 'skip') {
+            await recordEvent(
+              {
+                ...ref,
+                occurrenceId: activityInput.occurrenceId,
+                kind: 'SKIPPED',
+                errorCode: outcome.errorCode,
+                detail: outcome.detail,
+              },
+              now().getTime()
+            );
+            if (options.observability !== undefined) {
+              recordScheduleTriggerSignal(options.observability, {
+                outcome: 'skipped',
+                reasonCode: outcome.errorCode,
+                correlation: { schedule_id: ref.scheduleId, occurrence_id: activityInput.occurrenceId },
+              });
+            }
+            return { outcome: 'SKIPPED', occurrenceKey: activityInput.occurrenceKey, errorCode: outcome.errorCode };
+          }
+          if (outcome.decision === 'fail') {
+            throw new Error(`${outcome.errorCode}: ${outcome.detail}`);
+          }
+        }
+
         // schedule 账户预检：ledger 不可用或能力缺失均 fail closed，不降级准入。
         const ledger = options.ledger;
         if (ledger?.checkScheduleBudget === undefined) {
@@ -96,17 +168,7 @@ export function createScheduleDispatcherActivities(options: CreateScheduleDispat
         const snapshots = await fetchScheduleInputSnapshots(dataSources, options.snapshotConnector);
         const references = [...resolved.references, ...(resolved.declaredSchemaAsset === undefined ? [] : [resolved.declaredSchemaAsset])];
 
-        const resolvedRuntimeEnv = options.resolveRuntimeEnv
-          ? await options.resolveRuntimeEnv({ tenantId: ref.tenantId, scheduleId: ref.scheduleId, appId: resolved.release.packageId })
-          : undefined;
-        const executionPolicyOverride = (resolvedRuntimeEnv as {
-          readonly executionPolicy?: {
-            readonly maxTurns?: number;
-            readonly maxToolCalls?: number;
-            readonly maxTokens?: number;
-            readonly timeoutMs?: number;
-          };
-        } | undefined)?.executionPolicy;
+        const executionPolicyOverride = runtimeEnvObj?.executionPolicy;
 
         const result = await admitScheduleTrigger({
           tenantId: ref.tenantId,
@@ -142,7 +204,7 @@ export function createScheduleDispatcherActivities(options: CreateScheduleDispat
         } catch { /* 事件流不可用不改变稳定失败语义 */ }
         if (options.observability !== undefined) recordScheduleTriggerSignal(options.observability, { outcome: 'failed', reasonCode: code, correlation: { schedule_id: ref.scheduleId, occurrence_id: activityInput.occurrenceId } });
         // 预算拒止/绑定漂移/不兼容属稳定失败：不再重试；其余（设施/registry 短暂不可用）按 activity retry 有界重试。
-        if (['SCHEDULE_BUDGET_EXHAUSTED', 'SCHEDULE_BINDING_DRIFTED', 'SCHEDULE_BINDING_INCOMPATIBLE', 'SCHEDULE_BINDING_ANCHOR_MISSING', 'SCHEDULE_RELEASE_UNRESOLVABLE', 'LEDGER_SCHEDULE_ACCOUNTS_UNSUPPORTED', 'LEDGER_ACCOUNT_NOT_FOUND'].includes(code)) {
+        if (['SCHEDULE_BUDGET_EXHAUSTED', 'SCHEDULE_BINDING_DRIFTED', 'SCHEDULE_BINDING_INCOMPATIBLE', 'SCHEDULE_BINDING_ANCHOR_MISSING', 'SCHEDULE_RELEASE_UNRESOLVABLE', 'LEDGER_SCHEDULE_ACCOUNTS_UNSUPPORTED', 'LEDGER_ACCOUNT_NOT_FOUND', 'PREFLIGHT_PROBE_FAILED', 'PREFLIGHT_SSRF_DENIED'].includes(code)) {
           return { outcome: 'FAILED', occurrenceKey: activityInput.occurrenceKey, errorCode: code };
         }
         throw cause;

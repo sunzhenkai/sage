@@ -358,6 +358,109 @@ describe('schedule dispatcher activities', () => {
     expect(merged?.notify).toEqual({ channelIds: ['ch-1'], onEvents: ['failed'], enableAgentTool: true, maxAgentAlerts: 3 });
     expect(merged?.executionPolicy).toEqual({ permissionMode: 'allow_all', timeoutMs: 600_000, maxTurns: 12 });
   });
+
+  it('skips with PREFLIGHT_CONDITION_UNMET before budget check or LLM run when preflight does not match', async () => {
+    const store = new InMemoryScheduleControlStore();
+    await snapshot(store, {
+      definition: definition({
+        preflight: {
+          kind: 'http-json',
+          url: '{{env:VANTA_URL}}/api/market/global',
+          jsonPath: 'markets.CN.day_type',
+          equals: 'trading',
+        },
+      }),
+    });
+    let budgetChecked = false;
+    const ledger = ledgerOk();
+    ledger.checkScheduleBudget = async () => {
+      budgetChecked = true;
+      return { ok: true, available: { runs: 10 }, windowStartMs: 0, usedInWindow: {} };
+    };
+    const startedRuns: string[] = [];
+    const activities = createScheduleDispatcherActivities({
+      scheduleStore: store,
+      ledger,
+      releaseResolver: resolver(),
+      specStore: specStore(),
+      idempotencyStore: idempotencyStore(),
+      auditOutbox: auditOutbox(),
+      resolveRuntimeEnv: async () => ({ envVars: { VANTA_URL: 'http://market.example.internal:8045' } }),
+      evaluatePreflight: async ({ envVars }) => {
+        expect(envVars?.VANTA_URL).toBe('http://market.example.internal:8045');
+        return {
+          decision: 'skip',
+          errorCode: 'PREFLIGHT_CONDITION_UNMET',
+          detail: 'preflight markets.CN.day_type="holiday" did not match',
+        };
+      },
+      writePackageInput: async () => undefined,
+      startRun: async (input) => { startedRuns.push(input.taskId); },
+      now: () => new Date(10_000),
+    });
+
+    const res = await activities.dispatchScheduleOccurrence(dispatchInput('preflight-skip-1'));
+    expect(res).toMatchObject({ outcome: 'SKIPPED', errorCode: 'PREFLIGHT_CONDITION_UNMET' });
+    expect(budgetChecked).toBe(false);
+    expect(startedRuns).toEqual([]);
+    const events = await store.listTriggerEvents({ tenantId: 'tenant-a', scheduleId: 'daily-brief' }, { limit: 10 });
+    expect(events[0]).toMatchObject({
+      kind: 'SKIPPED',
+      errorCode: 'PREFLIGHT_CONDITION_UNMET',
+      detail: 'preflight markets.CN.day_type="holiday" did not match',
+    });
+  });
+
+  it('fails stably on preflight SSRF denial or onError=fail and proceeds when preflight returns run', async () => {
+    const store = new InMemoryScheduleControlStore();
+    await snapshot(store, {
+      definition: definition({
+        preflight: {
+          kind: 'http-json',
+          url: 'https://api.example.com/status',
+          jsonPath: 'ok',
+          equals: true,
+          onError: 'fail',
+        },
+      }),
+    });
+    const startedRuns: string[] = [];
+    const failingActivities = createScheduleDispatcherActivities({
+      scheduleStore: store,
+      ledger: ledgerOk(),
+      releaseResolver: resolver(),
+      specStore: specStore(),
+      idempotencyStore: idempotencyStore(),
+      auditOutbox: auditOutbox(),
+      evaluatePreflight: async () => ({
+        decision: 'fail',
+        errorCode: 'PREFLIGHT_SSRF_DENIED',
+        detail: 'OUTBOUND_METADATA_HOST_DENIED',
+      }),
+      writePackageInput: async () => undefined,
+      startRun: async (input) => { startedRuns.push(input.taskId); },
+      now: () => new Date(10_000),
+    });
+    const denied = await failingActivities.dispatchScheduleOccurrence(dispatchInput('preflight-ssrf-1'));
+    expect(denied).toMatchObject({ outcome: 'FAILED', errorCode: 'PREFLIGHT_SSRF_DENIED' });
+    expect(startedRuns).toEqual([]);
+
+    const passingActivities = createScheduleDispatcherActivities({
+      scheduleStore: store,
+      ledger: ledgerOk(),
+      releaseResolver: resolver(),
+      specStore: specStore(),
+      idempotencyStore: idempotencyStore(),
+      auditOutbox: auditOutbox(),
+      evaluatePreflight: async () => ({ decision: 'run', matched: true, reason: 'ok' }),
+      writePackageInput: async () => undefined,
+      startRun: async (input) => { startedRuns.push(input.taskId); },
+      now: () => new Date(10_000),
+    });
+    const passed = await passingActivities.dispatchScheduleOccurrence(dispatchInput('preflight-pass-1'));
+    expect(passed.outcome).toBe('SUCCEEDED');
+    expect(startedRuns).toHaveLength(1);
+  });
 });
 
 function createLedgerlessHarness(store: ScheduleControlStore) {

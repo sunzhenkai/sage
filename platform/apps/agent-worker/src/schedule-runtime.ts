@@ -11,7 +11,8 @@ import {
   type ScheduleRuntimeBindingRecord,
 } from '@sage/task-domain';
 import { normalizeHarnixSettings } from '@sage/local-runtime';
-import { buildSnapshotEgressConnector } from '@sage/tool-runtime';
+import { buildSnapshotEgressConnector, LOCAL_EGRESS_ALLOWLIST_ENV } from '@sage/tool-runtime';
+import type { SecretBackend } from '@sage/secret-vault';
 import { SCHEDULE_DISPATCHER_TASK_QUEUE } from '@sage/temporal-schedules';
 import { createScheduleDispatcherActivities, type DispatcherReleaseResolution, type DispatcherReleaseResolver } from './schedule-activities.js';
 import type { PostgresTaskStore } from '@sage/task-store-postgres';
@@ -128,7 +129,12 @@ export function resolveScheduleRuntimeEnvSnapshot(input: {
   });
 }
 
-export async function createScheduleDispatcher(config: ScheduleDispatcherConfig, tasks: PostgresTaskStore, native: NativeConnection): Promise<ScheduleDispatcherRuntime> {
+export async function createScheduleDispatcher(
+  config: ScheduleDispatcherConfig,
+  tasks: PostgresTaskStore,
+  native: NativeConnection,
+  secretBackend?: Pick<SecretBackend, 'open'>
+): Promise<ScheduleDispatcherRuntime> {
   const scheduleStore = new PostgresScheduleStore({ connectionString: config.postgresUrl });
   const ledger = new PostgresConsumptionLedger({ connectionString: config.postgresUrl });
   const specStore: AgentTaskSpecStorePort = new PostgresAgentAuthorityStore({ connectionString: config.postgresUrl });
@@ -166,6 +172,24 @@ export async function createScheduleDispatcher(config: ScheduleDispatcherConfig,
         ...(scheduleBinding ? { scheduleBinding } : {}),
       });
     },
+    preflightOutboundPolicy: {
+      deploymentMode: 'local',
+      ...(process.env[LOCAL_EGRESS_ALLOWLIST_ENV] === undefined ? {} : { localAllowlist: process.env[LOCAL_EGRESS_ALLOWLIST_ENV] }),
+      allowHttpInLocal: true,
+    },
+    ...(secretBackend === undefined
+      ? {}
+      : {
+          resolveVaultSecret: async (tenantId, name) => {
+            const sealed = await tasks.getVaultSecretValue(tenantId, name);
+            if (sealed === undefined) return undefined;
+            try {
+              return secretBackend.open({ ciphertext: sealed.ciphertext, keyVersion: sealed.keyVersion });
+            } catch {
+              return undefined;
+            }
+          },
+        }),
     startRun: httpScheduleRunStarter(config),
     now: () => new Date()
   });

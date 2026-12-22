@@ -10,12 +10,17 @@ interface AgentTaskActivities {
   executeAgentSlice(input: ExecuteAgentSliceInput): Promise<AgentSliceResult>;
   recordProjection(projection: TaskProjectionSeed): Promise<void>;
 }
-const { executeAgentSlice } = proxyActivities<Pick<AgentTaskActivities, 'executeAgentSlice'>>({
-  // startToClose 放宽至 15 分钟以容纳多源采集与 ACP 长任务；实际超时仍由各任务 input.limits.timeoutMs + heartbeat 管控。
-  startToCloseTimeout: '15 minutes', scheduleToCloseTimeout: '16 minutes', heartbeatTimeout: '10 seconds',
+export const AGENT_SLICE_ACTIVITY_OPTIONS = {
+  // startToClose 保持 15 分钟管控单次执行，scheduleToClose 放宽至 45 分钟以解耦低并发队列排队等待与执行窗口；
+  // 实际超时仍由各任务 input.limits.timeoutMs + heartbeat 管控。
+  startToCloseTimeout: '15 minutes',
+  scheduleToCloseTimeout: '45 minutes',
+  heartbeatTimeout: '15 seconds',
   cancellationType: ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
   retry: { initialInterval: '100 milliseconds', backoffCoefficient: 2, maximumInterval: '2 seconds', maximumAttempts: 5 }
-});
+} as const;
+
+const { executeAgentSlice } = proxyActivities<Pick<AgentTaskActivities, 'executeAgentSlice'>>(AGENT_SLICE_ACTIVITY_OPTIONS);
 const { recordProjection } = proxyActivities<Pick<AgentTaskActivities, 'recordProjection'>>({
   startToCloseTimeout: '10 seconds', retry: { maximumAttempts: 1 }
 });

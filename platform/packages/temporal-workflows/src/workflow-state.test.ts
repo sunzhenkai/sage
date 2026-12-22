@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ActivityFailure, ApplicationFailure, TimeoutFailure } from '@temporalio/workflow';
 import type { AgentSliceResult, AgentTaskWorkflowInput } from '@sage/task-domain';
-import { extractActivityFailure, nextStatusAfterSlice, projectionOfState } from './workflows.js';
+import { AGENT_SLICE_ACTIVITY_OPTIONS, extractActivityFailure, nextStatusAfterSlice, projectionOfState } from './workflows.js';
 
 const sliceResult = (overrides: Partial<AgentSliceResult>): AgentSliceResult => ({
   schemaVersion: '1', taskId: 'task-state', sliceNumber: 1, outcome: 'committed', done: false, duplicate: false, ...overrides
@@ -87,5 +87,13 @@ describe('extractActivityFailure', () => {
       failureCode: 'ACTIVITY_RETRIES_EXHAUSTED',
       failureDetail: 'network reset'
     });
+  });
+});
+
+describe('AGENT_SLICE_ACTIVITY_OPTIONS queue-vs-execution timeout decoupling', () => {
+  it('sets scheduleToCloseTimeout to 45 minutes while keeping startToCloseTimeout at 15 minutes and heartbeat at 15 seconds', () => {
+    expect(AGENT_SLICE_ACTIVITY_OPTIONS.startToCloseTimeout).toBe('15 minutes');
+    expect(AGENT_SLICE_ACTIVITY_OPTIONS.scheduleToCloseTimeout).toBe('45 minutes');
+    expect(AGENT_SLICE_ACTIVITY_OPTIONS.heartbeatTimeout).toBe('15 seconds');
   });
 });

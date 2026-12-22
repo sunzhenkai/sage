@@ -366,7 +366,7 @@ export async function createWorkerRuntime(config = readWorkerRuntimeConfig()): P
     const dispatcherConfig = readScheduleDispatcherConfig(process.env, { tenantId: config.tenantId, postgresUrl: config.postgresUrl, temporalAddress: config.temporalAddress });
     let dispatcher: ScheduleDispatcherRuntime | undefined;
     if (dispatcherConfig.enabled) {
-      dispatcher = await createScheduleDispatcher(dispatcherConfig, tasks, native);
+      dispatcher = await createScheduleDispatcher(dispatcherConfig, tasks, native, secretBackend);
       process.stdout.write(`[schedule-dispatcher] enabled queue=sage-schedule-dispatcher-v1 api=${dispatcherConfig.apiBaseUrl}\n`);
     }
     const subject = worker;
