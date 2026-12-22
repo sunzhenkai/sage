@@ -80,17 +80,38 @@ export class TemporalScheduleAdapter implements SchedulePort {
   async update(definition: ScheduleDefinition, expectedRevision: number): Promise<ScheduleSnapshot> {
     assertScheduleDefinition(definition);
     const ref = { tenantId: definition.tenantId, scheduleId: definition.scheduleId };
+    let wasPaused = false;
     try {
-      await this.#handle(ref).update(previous => ({
-        ...previous,
-        spec: this.#spec(definition),
-        policies: { overlap: overlapMap[definition.overlapPolicy], catchupWindow: catchupWindowMs(definition), pauseOnFailure: false },
-        action: { ...previous.action, args: [this.#args(definition, expectedRevision + 1)] }
-      }));
+      await this.#handle(ref).update(previous => {
+        wasPaused = previous.state.paused === true;
+        return {
+          ...previous,
+          spec: this.#spec(definition),
+          policies: { overlap: overlapMap[definition.overlapPolicy], catchupWindow: catchupWindowMs(definition), pauseOnFailure: false },
+          action: { ...previous.action, args: [this.#args(definition, expectedRevision + 1)] }
+        };
+      });
     } catch (cause) {
       throw mapFacilityError(cause, ref);
     }
-    return { schemaVersion: '1', definition, revision: expectedRevision + 1, state: 'ACTIVE', contentDigest: scheduleDefinitionDigest(definition), createdAtMs: Date.now(), updatedAtMs: Date.now() };
+    const nowMs = Date.now();
+    return {
+      schemaVersion: '1',
+      definition,
+      revision: expectedRevision + 1,
+      state: wasPaused ? 'PAUSED' : 'ACTIVE',
+      contentDigest: scheduleDefinitionDigest(definition),
+      createdAtMs: nowMs,
+      updatedAtMs: nowMs
+    };
+  }
+
+  async trigger(ref: ScheduleRef): Promise<void> {
+    try {
+      await this.#handle(ref).trigger();
+    } catch (cause) {
+      throw mapFacilityError(cause, ref);
+    }
   }
 
   async pause(ref: ScheduleRef): Promise<ScheduleSnapshot> {

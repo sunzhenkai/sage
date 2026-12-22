@@ -103,4 +103,28 @@ describe('MCP tool registry 覆盖断言', () => {
       body: { description: '每日巡检' },
     });
   });
+
+  it('包含多子任务定时调度新增 MCP 工具并映射正确路径', () => {
+    const appScheds = allTools.find((t) => t.name === 'app_list_schedules');
+    expect(appScheds?.build({ appId: 'vanta-schedules' })).toEqual({
+      method: 'GET',
+      path: '/v1/apps/vanta-schedules/schedules',
+    });
+    const appSync = allTools.find((t) => t.name === 'app_sync_schedules');
+    expect(appSync?.build({ appId: 'vanta-schedules', dryRun: false })).toEqual({
+      method: 'POST',
+      path: '/v1/apps/vanta-schedules/schedules/sync',
+      body: { dryRun: false },
+    });
+    const trigger = allTools.find((t) => t.name === 'schedule_trigger');
+    expect(trigger?.build({ scheduleId: 'vanta-premarket' })).toEqual({
+      method: 'POST',
+      path: '/v1/schedules/vanta-premarket/trigger',
+    });
+    const delSchedEnv = allTools.find((t) => t.name === 'schedule_runtime_env_delete');
+    expect(delSchedEnv?.build({ scheduleId: 'vanta-premarket' })).toEqual({
+      method: 'DELETE',
+      path: '/v1/schedules/vanta-premarket/runtime-env',
+    });
+  });
 });

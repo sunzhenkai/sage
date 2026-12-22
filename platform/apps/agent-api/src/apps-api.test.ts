@@ -2,6 +2,8 @@ import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';
 import type { AuthenticatedPrincipal } from '@sage/app-contracts';
 import { InMemoryAgentReleaseStore, toAsyncAgentReleaseStore, type ReleasePayload } from '@sage/agent-release-registry';
+import { InMemoryScheduleControlStore, InMemoryScheduleFake } from '@sage/local-fakes';
+import { scheduleDefinitionDigest } from '@sage/platform-ports';
 import {
   compileSourcePackage,
   encodeTarGz,
@@ -34,7 +36,11 @@ const filesFor = (id: string, version = '1.0.0') => ({
   'prompts/system.md': `# ${id}\n你是演示助手。\n`,
 });
 
-async function api(options: { readonly principal?: AuthenticatedPrincipal; readonly store?: InMemoryAgentReleaseStore } = {}) {
+async function api(options: {
+  readonly principal?: AuthenticatedPrincipal;
+  readonly store?: InMemoryAgentReleaseStore;
+  readonly schedules?: { readonly store: InMemoryScheduleControlStore; readonly adapter: InMemoryScheduleFake };
+} = {}) {
   const app = Fastify({ logger: false, ajv: { customOptions: { removeAdditional: false } } });
   let tick = 0;
   const store = options.store ?? new InMemoryAgentReleaseStore({
@@ -45,7 +51,8 @@ async function api(options: { readonly principal?: AuthenticatedPrincipal; reado
     store: toAsyncAgentReleaseStore(store),
     ownerNamespace: 'package-platform',
     authenticator: { authenticateRequest: () => options.principal },
-    engineIds: ['engine-local']
+    engineIds: ['engine-local'],
+    ...(options.schedules === undefined ? {} : { schedules: options.schedules }),
   });
   await app.ready();
   return { app, store };
@@ -432,6 +439,104 @@ describe('App management API', () => {
     expect((await app.inject('/v1/packages')).statusCode).toBe(404);
     expect((await app.inject('/v1/packages/demo')).statusCode).toBe(404);
     expect((await app.inject({ method: 'POST', url: '/v1/packages/demo/releases', payload: { files: filesFor('demo') } })).statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('blocks publishing a release that breaks FOLLOW schedules unless allowBreakingSchedules=true, and guards app deletion', async () => {
+    const schedStore = new InMemoryScheduleControlStore();
+    const schedAdapter = new InMemoryScheduleFake();
+    const { app } = await api({ principal: registrar, schedules: { store: schedStore, adapter: schedAdapter } });
+    await createApp(app, 'multi-app', 'Multi App');
+
+    const v1Files = {
+      'app.yaml': [
+        "schemaVersion: '2'",
+        'id: multi-app',
+        'version: 1.0.0',
+        'description: multi-task app',
+        'entry: prompts/system.md',
+        'modelRoute:',
+        '  provider: anthropic',
+        '  model: claude-sonnet-4-5',
+        'tasks:',
+        '  - name: morning-brief',
+        '  - name: evening-recap',
+        '',
+      ].join('\n'),
+      'prompts/system.md': '# Multi App\n',
+    };
+    const v1Res = await publishVersion(app, 'multi-app', '1.0.0', { files: v1Files });
+    expect(v1Res.statusCode).toBe(201);
+
+    const followDef = {
+      schemaVersion: '1' as const,
+      scheduleId: 'multi-morning',
+      tenantId: 'tenant-local',
+      trigger: { kind: 'cron' as const, expression: '0 8 * * 1-5', timezone: 'Asia/Shanghai' },
+      overlapPolicy: 'SKIP' as const,
+      misfirePolicy: 'SKIP' as const,
+      releaseBinding: { strategy: 'FOLLOW' as const },
+      targetConstraints: { allowedEnvironments: ['local' as const] },
+      budget: { limits: [{ dimension: 'runs' as const, limit: 10 }] },
+      invocation: { task: 'morning-brief' },
+    };
+    const facilitySnap = await schedAdapter.create(followDef);
+    await schedStore.putRecord({
+      snapshot: { ...facilitySnap, contentDigest: scheduleDefinitionDigest(followDef), appId: 'multi-app', managedByApp: true },
+      followAnchorReleaseId: v1Res.json().releaseId as string,
+      appId: 'multi-app',
+      managedByApp: true,
+    });
+
+    // Breaking v2 removes 'morning-brief' task
+    const v2BreakingFiles = {
+      'app.yaml': [
+        "schemaVersion: '2'",
+        'id: multi-app',
+        'version: 2.0.0',
+        'description: multi-task app v2',
+        'entry: prompts/system.md',
+        'modelRoute:',
+        '  provider: anthropic',
+        '  model: claude-sonnet-4-5',
+        'tasks:',
+        '  - name: evening-recap',
+        '',
+      ].join('\n'),
+      'prompts/system.md': '# Multi App v2\n',
+    };
+    const draftRes = await putDraft(app, v2BreakingFiles, 'multi-app');
+    const baseRevision = draftRes.json().revision as number;
+
+    const blocked = await app.inject({
+      method: 'POST',
+      url: '/v1/apps/multi-app/releases',
+      payload: { baseRevision },
+    });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().error.code).toBe('RELEASE_BREAKS_SCHEDULES');
+    expect(blocked.json().error.violations).toHaveLength(1);
+    expect(blocked.json().error.violations[0]).toMatchObject({ scheduleId: 'multi-morning', task: 'morning-brief' });
+
+    const forced = await app.inject({
+      method: 'POST',
+      url: '/v1/apps/multi-app/releases',
+      payload: { baseRevision, allowBreakingSchedules: true },
+    });
+    expect(forced.statusCode).toBe(201);
+
+    // Delete App blocked while active schedule exists
+    const deleteBlocked = await app.inject({ method: 'DELETE', url: '/v1/apps/multi-app' });
+    expect(deleteBlocked.statusCode).toBe(409);
+    expect(deleteBlocked.json().error.code).toBe('APP_HAS_ACTIVE_SCHEDULES');
+    expect(deleteBlocked.json().error.scheduleIds).toEqual(['multi-morning']);
+
+    // Delete App succeeds with ?cascadeSchedules=true and deletes bound schedules
+    const deleteCascade = await app.inject({ method: 'DELETE', url: '/v1/apps/multi-app?cascadeSchedules=true' });
+    expect(deleteCascade.statusCode).toBe(200);
+    expect(deleteCascade.json().deletedScheduleIds).toEqual(['multi-morning']);
+    const afterRec = await schedStore.getRecord({ tenantId: 'tenant-local', scheduleId: 'multi-morning' });
+    expect(afterRec?.state).toBe('DELETED');
     await app.close();
   });
 });

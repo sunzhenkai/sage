@@ -293,9 +293,14 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
     app.addHook('onClose', async () => {
       await Promise.allSettled([packageRegistry.close(), packageSpecStore.close()]);
     });
+    const serviceToken = ServiceTokenAuthenticator.fromEnv(process.env, config.tenantId);
+    const scheduleStore = new PostgresScheduleStore({ connectionString: config.postgresUrl });
+    const scheduleLedger = new PostgresConsumptionLedger({ connectionString: config.postgresUrl });
+    const scheduleAdapter = await TemporalScheduleAdapter.connect({ address: config.temporalAddress, namespace: 'sage-dev' });
     registerAppsRoutes(app, {
       tenantId: config.tenantId, store: packageRegistry, ownerNamespace: 'package-platform',
-      authenticator, engineIds: ['engine-local']
+      authenticator, engineIds: ['engine-local'],
+      schedules: { store: scheduleStore, adapter: scheduleAdapter },
     });
     registerAppRunsRoutes(app, {
       tenantId: config.tenantId, store: packageStore,
@@ -331,13 +336,10 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
     // service token 只用于 MCP 外部入口与 dispatcher 内部解析端点。
     // schedules 管理链路是 web→server：当前复用固定开发 principal，后续由用户登录/鉴权接管。
     // 控制面记录与 dispatcher 共用 PostgresScheduleStore；创建时开通消费账本 schedule 账户。
-    const serviceToken = ServiceTokenAuthenticator.fromEnv(process.env, config.tenantId);
-    const scheduleStore = new PostgresScheduleStore({ connectionString: config.postgresUrl });
-    const scheduleLedger = new PostgresConsumptionLedger({ connectionString: config.postgresUrl });
     registerSchedulesRoutes(app, {
       tenantId: config.tenantId,
       store: scheduleStore,
-      adapter: await TemporalScheduleAdapter.connect({ address: config.temporalAddress, namespace: 'sage-dev' }),
+      adapter: scheduleAdapter,
       releaseResolver: {
         async resolveRelease(tenantId, releaseId) {
           try {
@@ -345,17 +347,28 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
             const stored = packageStore.getStoredRelease(tenantId, `release://${releaseId}`);
             const lockPayload = stored === undefined ? {} : (stored.lockPayload as ResolvedReleaseLockPayload);
             const manifest = lockPayload.manifest;
-            const assets = (lockPayload.assets ?? []).filter((asset) => typeof asset.content === 'string');
-            const entry = manifest === undefined ? undefined : assets.find((asset) => asset.relativePath === manifest.entry);
             return {
               release: { releaseRef: resolution.release.releaseRef, releaseId: resolution.release.releaseId, contentDigest: resolution.release.contentDigest, packageId: resolution.release.packageId },
               ...(manifest === undefined ? {} : { manifest }),
-              ...(entry === undefined ? {} : { entryPrompt: entry.content }),
-              references: assets.filter((asset) => asset.kind === 'reference').map((asset) => ({ relativePath: asset.relativePath, content: asset.content }))
             };
           } catch {
             return undefined;
           }
+        },
+        async resolveLatestAppRelease(tenantId, appId) {
+          const latest = packageStore.listAppReleases(tenantId, appId)[0];
+          if (latest === undefined) return undefined;
+          const lockPayload = latest.lockPayload as ResolvedReleaseLockPayload;
+          const manifest = lockPayload.manifest;
+          return {
+            release: {
+              releaseRef: latest.release.releaseRef,
+              releaseId: latest.release.releaseId,
+              contentDigest: latest.release.contentDigest,
+              packageId: latest.release.packageId,
+            },
+            ...(manifest === undefined ? {} : { manifest }),
+          };
         }
       },
       appStatus: packageStore,
@@ -458,6 +471,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
       resolveScheduleAppId: async (tenantId, scheduleId) => {
         const record = await scheduleStore.getRecord({ tenantId, scheduleId });
         if (!record) return undefined;
+        if (record.appId) return record.appId;
         const binding = record.definition.releaseBinding;
         const anchorId =
           binding.strategy === 'FIXED'

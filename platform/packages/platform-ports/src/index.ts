@@ -1068,6 +1068,23 @@ export const ScheduleStateSchema = Type.Union([
 ], { $id: 'ScheduleState.v1' });
 export type ScheduleState = Static<typeof ScheduleStateSchema>;
 
+export const SchedulePreflightConditionSchema = Type.Object({
+  kind: Type.Literal('http-json'),
+  url: Type.String({ minLength: 8, maxLength: 2_048 }),
+  method: Type.Optional(Type.Union([Type.Literal('GET'), Type.Literal('HEAD')])),
+  headers: Type.Optional(Type.Record(
+    Type.String({ minLength: 1, maxLength: 128 }),
+    Type.String({ maxLength: 2_048 }),
+    { maxProperties: 16 }
+  )),
+  timeoutMs: Type.Optional(Type.Integer({ minimum: 1_000, maximum: 15_000 })),
+  jsonPath: Type.String({ pattern: '^[A-Za-z0-9_.-]{1,256}$' }),
+  equals: Type.Optional(Type.Union([Type.String({ maxLength: 512 }), Type.Number(), Type.Boolean()])),
+  in: Type.Optional(Type.Array(Type.Union([Type.String({ maxLength: 512 }), Type.Number(), Type.Boolean()]), { minItems: 1, maxItems: 32 })),
+  onError: Type.Optional(Type.Union([Type.Literal('run'), Type.Literal('skip'), Type.Literal('fail')]))
+}, { additionalProperties: false, $id: 'SchedulePreflightCondition.v1' });
+export type SchedulePreflightCondition = Static<typeof SchedulePreflightConditionSchema>;
+
 export const ScheduleDefinitionSchema = Type.Object({
   schemaVersion: Type.Literal('1'),
   scheduleId: Type.String({ minLength: 3, maxLength: 128, pattern: '^[a-z0-9][a-z0-9._-]*$' }),
@@ -1079,7 +1096,8 @@ export const ScheduleDefinitionSchema = Type.Object({
   releaseBinding: ScheduleReleaseBindingSchema,
   targetConstraints: ScheduleTargetConstraintsSchema,
   budget: ScheduleBudgetSchema,
-  invocation: ScheduleInvocationTemplateSchema
+  invocation: ScheduleInvocationTemplateSchema,
+  preflight: Type.Optional(SchedulePreflightConditionSchema)
 }, { additionalProperties: false, $id: 'ScheduleDefinition.v1' });
 export type ScheduleDefinition = Static<typeof ScheduleDefinitionSchema>;
 
@@ -1090,7 +1108,9 @@ export const ScheduleSnapshotSchema = Type.Object({
   state: ScheduleStateSchema,
   contentDigest: Type.String({ pattern: '^sha256:[a-f0-9]{64}$' }),
   createdAtMs: Type.Integer({ minimum: 0 }),
-  updatedAtMs: Type.Integer({ minimum: 0 })
+  updatedAtMs: Type.Integer({ minimum: 0 }),
+  appId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+  managedByApp: Type.Optional(Type.Boolean())
 }, { additionalProperties: false, $id: 'ScheduleSnapshot.v1' });
 export type ScheduleSnapshot = Static<typeof ScheduleSnapshotSchema>;
 
@@ -1155,9 +1175,52 @@ export interface SchedulePort {
   resume(ref: ScheduleRef): Promise<ScheduleSnapshot>;
   remove(ref: ScheduleRef): Promise<void>;
   describe(ref: ScheduleRef): Promise<ScheduleSnapshot | undefined>;
+  /** 手动立即触发一次执行（由控制面检查非暂停态后调用）。 */
+  trigger?(ref: ScheduleRef): Promise<void>;
   /** 设施侧下次触发时间（UI next fire 展示）；不支持或暂停时返回 undefined。 */
   nextFireAtMs?(ref: ScheduleRef): Promise<number | undefined>;
   health(): Promise<AdapterHealth>;
+}
+
+const PREFLIGHT_ENV_URL_PATTERN = /^\{\{env:[A-Za-z_][A-Za-z0-9_]{0,127}\}\}(?:\/[^\s#]*)?$/;
+const PREFLIGHT_VAULT_HEADER_VALUE = /^(?:(?:Bearer|Token)\s+)?\{\{vault:[a-zA-Z][a-zA-Z0-9_.-]{0,63}\}\}$/;
+
+function validateSchedulePreflight(preflight: SchedulePreflightCondition): void {
+  if (!PREFLIGHT_ENV_URL_PATTERN.test(preflight.url)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(preflight.url);
+    } catch {
+      throw new TypeError('SCHEDULE_RULE_INVALID');
+    }
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') {
+      throw new TypeError('SCHEDULE_RULE_INVALID');
+    }
+  }
+  if (isSensitiveString(preflight.url)) throw new Error('SENSITIVE_DATA_LEAK_DETECTED');
+  if (preflight.jsonPath.split('.').some((segment) => segment.length === 0)) {
+    throw new TypeError('SCHEDULE_RULE_INVALID');
+  }
+  const hasEquals = preflight.equals !== undefined;
+  const hasIn = preflight.in !== undefined && preflight.in.length > 0;
+  if (hasEquals === hasIn) throw new TypeError('SCHEDULE_RULE_INVALID');
+  for (const [headerName, headerValue] of Object.entries(preflight.headers ?? {})) {
+    const trimmed = headerValue.trim();
+    if (isSensitiveKey(headerName) || /^\s*(?:bearer|token)\s+/i.test(trimmed)) {
+      if (!PREFLIGHT_VAULT_HEADER_VALUE.test(trimmed)) {
+        throw new Error('SENSITIVE_DATA_LEAK_DETECTED');
+      }
+    } else if (isSensitiveString(trimmed)) {
+      throw new Error('SENSITIVE_DATA_LEAK_DETECTED');
+    }
+  }
+}
+
+function sanitizeDefinitionForSensitivityScan(definition: ScheduleDefinition): ScheduleDefinition {
+  if (definition.preflight?.headers === undefined) return definition;
+  const { headers: _headers, ...restPreflight } = definition.preflight;
+  void _headers;
+  return { ...definition, preflight: restPreflight };
 }
 
 const scheduleReferenceValues = (value: ScheduleDefinition | ScheduleSnapshot | ScheduleTriggerEvent): readonly string[] => {
@@ -1172,9 +1235,11 @@ const scheduleReferenceValues = (value: ScheduleDefinition | ScheduleSnapshot | 
 
 export function assertScheduleDefinition(value: unknown): asserts value is ScheduleDefinition {
   if (!Value.Check(ScheduleDefinitionSchema, value)) throw new TypeError('SCHEDULE_RULE_INVALID');
-  assertNoSensitiveData(value);
+  const definition = value as ScheduleDefinition;
+  if (definition.preflight !== undefined) validateSchedulePreflight(definition.preflight);
+  assertNoSensitiveData(sanitizeDefinitionForSensitivityScan(definition));
   try {
-    assertCanonicalPayloadBounds(value, scheduleReferenceValues(value as ScheduleDefinition));
+    assertCanonicalPayloadBounds(definition, scheduleReferenceValues(definition));
   } catch (error) {
     if (error instanceof RangeError) throw new RangeError('SCHEDULE_RULE_INVALID');
     throw error;
@@ -1205,10 +1270,30 @@ export const SCHEDULE_TRIGGER_HISTORY_LIMIT_MAX = 200;
 /** Control-plane authority store for schedule snapshots and the append-only trigger event stream. */
 export interface ScheduleControlStore {
   /** 创建记录；FOLLOW 绑定必须携带锚点 Release（canonical 契约不含该字段，属控制面细节）。 */
-  putRecord(input: { readonly snapshot: ScheduleSnapshot; readonly followAnchorReleaseId?: string }): Promise<'stored' | 'existing'>;
+  putRecord(input: {
+    readonly snapshot: ScheduleSnapshot;
+    readonly followAnchorReleaseId?: string;
+    readonly appId?: string;
+    readonly managedByApp?: boolean;
+  }): Promise<'stored' | 'existing'>;
   getRecord(ref: ScheduleRef): Promise<ScheduleSnapshot | undefined>;
-  listRecords(tenantId: string, input?: { readonly state?: ScheduleState; readonly limit?: number }): Promise<readonly ScheduleSnapshot[]>;
-  replaceRecord(snapshot: ScheduleSnapshot): Promise<void>;
+  listRecords(
+    tenantId: string,
+    input?: {
+      readonly state?: ScheduleState;
+      readonly appId?: string;
+      readonly task?: string;
+      readonly limit?: number;
+    }
+  ): Promise<readonly ScheduleSnapshot[]>;
+  replaceRecord(
+    snapshot: ScheduleSnapshot,
+    options?: {
+      readonly followAnchorReleaseId?: string;
+      readonly appId?: string;
+      readonly managedByApp?: boolean;
+    }
+  ): Promise<void>;
   getFollowAnchor(ref: ScheduleRef): Promise<string | undefined>;
   appendTriggerEvent(event: ScheduleTriggerEvent): Promise<'stored' | 'existing'>;
   listTriggerEvents(ref: ScheduleRef, input: { readonly limit: number }): Promise<readonly ScheduleTriggerEvent[]>;
@@ -1217,7 +1302,12 @@ export interface ScheduleControlStore {
 
 export function assertScheduleSnapshot(value: unknown): asserts value is ScheduleSnapshot {
   if (!Value.Check(ScheduleSnapshotSchema, value)) throw new TypeError('SCHEDULE_RULE_INVALID');
-  assertNoSensitiveData(value);
+  const snapshot = value as ScheduleSnapshot;
+  if (snapshot.definition.preflight !== undefined) validateSchedulePreflight(snapshot.definition.preflight);
+  assertNoSensitiveData({
+    ...snapshot,
+    definition: sanitizeDefinitionForSensitivityScan(snapshot.definition),
+  });
 }
 
 export * from './runtime.js';

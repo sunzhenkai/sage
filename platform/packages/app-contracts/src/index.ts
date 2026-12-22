@@ -490,6 +490,19 @@ export const ApiScheduleInvocationTemplateSchema = Type.Object({
 }, { additionalProperties: false, $id: 'ApiScheduleInvocationTemplate.v1' });
 export type ApiScheduleInvocationTemplate = Static<typeof ApiScheduleInvocationTemplateSchema>;
 
+export const ApiSchedulePreflightConditionSchema = Type.Object({
+  kind: Type.Literal('http-json'),
+  url: Type.String({ minLength: 8, maxLength: 2_048 }),
+  method: Type.Optional(Type.Union([Type.Literal('GET'), Type.Literal('HEAD')])),
+  headers: Type.Optional(Type.Record(Type.String({ minLength: 1, maxLength: 128 }), Type.String({ maxLength: 2_048 }), { maxProperties: 16 })),
+  timeoutMs: Type.Optional(Type.Integer({ minimum: 1_000, maximum: 15_000 })),
+  jsonPath: Type.String({ pattern: '^[A-Za-z0-9_.-]{1,256}$' }),
+  equals: Type.Optional(Type.Union([Type.String({ maxLength: 512 }), Type.Number(), Type.Boolean()])),
+  in: Type.Optional(Type.Array(Type.Union([Type.String({ maxLength: 512 }), Type.Number(), Type.Boolean()]), { minItems: 1, maxItems: 32 })),
+  onError: Type.Optional(Type.Union([Type.Literal('run'), Type.Literal('skip'), Type.Literal('fail')]))
+}, { additionalProperties: false, $id: 'ApiSchedulePreflightCondition.v1' });
+export type ApiSchedulePreflightCondition = Static<typeof ApiSchedulePreflightConditionSchema>;
+
 export const ApiScheduleDefinitionSchema = Type.Object({
   schemaVersion: Type.Literal('1'),
   scheduleId: Type.String({ minLength: 3, maxLength: 128, pattern: '^[a-z0-9][a-z0-9._-]*$' }),
@@ -501,7 +514,8 @@ export const ApiScheduleDefinitionSchema = Type.Object({
   releaseBinding: ApiScheduleReleaseBindingSchema,
   targetConstraints: ApiScheduleTargetConstraintsSchema,
   budget: ApiScheduleBudgetSchema,
-  invocation: ApiScheduleInvocationTemplateSchema
+  invocation: ApiScheduleInvocationTemplateSchema,
+  preflight: Type.Optional(ApiSchedulePreflightConditionSchema)
 }, { additionalProperties: false, $id: 'ApiScheduleDefinition.v1' });
 export type ApiScheduleDefinition = Static<typeof ApiScheduleDefinitionSchema>;
 
@@ -516,7 +530,9 @@ export const ApiScheduleSnapshotSchema = Type.Object({
   contentDigest: Type.String({ pattern: '^sha256:[a-f0-9]{64}$' }),
   createdAtMs: Type.Integer({ minimum: 0 }),
   updatedAtMs: Type.Integer({ minimum: 0 }),
-  nextFireAtMs: Type.Optional(Type.Integer({ minimum: 0 }))
+  nextFireAtMs: Type.Optional(Type.Integer({ minimum: 0 })),
+  appId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+  managedByApp: Type.Optional(Type.Boolean())
 }, { additionalProperties: false, $id: 'ApiScheduleSnapshot.v1' });
 export type ApiScheduleSnapshot = Static<typeof ApiScheduleSnapshotSchema>;
 
@@ -549,7 +565,8 @@ export const ApiScheduleErrorSchema = Type.Object({
   error: Type.Object({ code: Type.Union([
     Type.Literal('SCHEDULE_ALREADY_EXISTS'), Type.Literal('SCHEDULE_NOT_FOUND'), Type.Literal('SCHEDULE_RULE_INVALID'),
     Type.Literal('SCHEDULE_STATE_CONFLICT'), Type.Literal('SCHEDULE_REVISION_CONFLICT'), Type.Literal('SCHEDULE_UNAVAILABLE'),
-    Type.Literal('SCHEDULE_AUTHENTICATION_REQUIRED'), Type.Literal('SCHEDULE_FORBIDDEN'), Type.Literal('SCHEDULE_VALIDATION_FAILED')
+    Type.Literal('SCHEDULE_AUTHENTICATION_REQUIRED'), Type.Literal('SCHEDULE_FORBIDDEN'), Type.Literal('SCHEDULE_VALIDATION_FAILED'),
+    Type.Literal('SCHEDULE_PAUSED')
   ]), message: Type.String({ minLength: 1, maxLength: 1_024 }), retryable: Type.Boolean() }, { additionalProperties: false })
 }, { $id: 'ScheduleApiError.v1', additionalProperties: false });
 export type ApiScheduleError = Static<typeof ApiScheduleErrorSchema>;

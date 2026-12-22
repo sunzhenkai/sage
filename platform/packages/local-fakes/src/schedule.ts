@@ -29,6 +29,7 @@ const keyFor = (ref: ScheduleRef): string => `${ref.tenantId}\u0000${ref.schedul
 export class InMemoryScheduleFake implements SchedulePort {
   readonly #snapshots = new Map<string, ScheduleSnapshot>();
   readonly #events: ScheduleTriggerEvent[] = [];
+  readonly #triggeredRefs: ScheduleRef[] = [];
 
   async create(definition: ScheduleDefinition): Promise<ScheduleSnapshot> {
     assertScheduleDefinition(definition);
@@ -63,6 +64,17 @@ export class InMemoryScheduleFake implements SchedulePort {
     };
     this.#snapshots.set(keyFor(definition), updated);
     return structuredClone(updated);
+  }
+
+  async trigger(ref: ScheduleRef): Promise<void> {
+    const stored = this.#snapshots.get(keyFor(ref));
+    if (stored === undefined) throw new ScheduleFakeError('SCHEDULE_NOT_FOUND');
+    if (stored.state !== 'ACTIVE') throw new ScheduleFakeError('SCHEDULE_STATE_CONFLICT');
+    this.#triggeredRefs.push({ tenantId: ref.tenantId, scheduleId: ref.scheduleId });
+  }
+
+  triggered(): readonly ScheduleRef[] {
+    return [...this.#triggeredRefs];
   }
 
   async pause(ref: ScheduleRef): Promise<ScheduleSnapshot> {

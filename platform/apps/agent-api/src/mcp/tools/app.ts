@@ -38,9 +38,16 @@ export const appTools: readonly ToolDef[] = [
   },
   {
     name: 'app_delete',
-    description: 'Soft-delete an app.',
-    schema: { appId: z.string().min(1) },
-    build: (a) => ({ method: 'DELETE', path: appPath(a.appId) }),
+    description: 'Soft-delete an app. Pass cascadeSchedules=true to also delete active/paused schedules bound to the app.',
+    schema: {
+      appId: z.string().min(1),
+      cascadeSchedules: z.boolean().optional(),
+    },
+    build: (a) => ({
+      method: 'DELETE',
+      path: appPath(a.appId),
+      ...(a.cascadeSchedules === true ? { query: { cascadeSchedules: 'true' } } : {}),
+    }),
   },
   {
     name: 'app_get_draft',
@@ -60,18 +67,51 @@ export const appTools: readonly ToolDef[] = [
   },
   {
     name: 'app_publish_release',
-    description: 'Publish the current app draft as an immutable release.',
+    description: 'Publish the current app draft as an immutable release. Checks FOLLOW schedule compatibility unless allowBreakingSchedules=true.',
     schema: {
       appId: z.string().min(1),
       baseRevision: z.number().int().min(0).describe('Draft revision the publish is based on'),
+      allowBreakingSchedules: z.boolean().optional(),
     },
-    build: (a) => ({ method: 'POST', path: `${appPath(a.appId)}/releases`, body: { baseRevision: a.baseRevision } }),
+    build: (a) => ({
+      method: 'POST',
+      path: `${appPath(a.appId)}/releases`,
+      body: {
+        baseRevision: a.baseRevision,
+        ...(a.allowBreakingSchedules === undefined ? {} : { allowBreakingSchedules: a.allowBreakingSchedules }),
+      },
+    }),
   },
   {
     name: 'app_list_releases',
     description: 'List immutable releases for an app.',
     schema: { appId: z.string().min(1) },
     build: (a) => ({ method: 'GET', path: `${appPath(a.appId)}/releases` }),
+  },
+  {
+    name: 'app_list_schedules',
+    description: 'List active and paused schedules bound to an app, including next fire time and latest trigger status.',
+    schema: { appId: z.string().min(1) },
+    build: (a) => ({ method: 'GET', path: `${appPath(a.appId)}/schedules` }),
+  },
+  {
+    name: 'app_sync_schedules',
+    description: 'Preview (dryRun=true, default) or apply (dryRun=false) declarative task defaultSchedule blueprints for an app.',
+    schema: {
+      appId: z.string().min(1),
+      dryRun: z.boolean().optional(),
+      releaseId: z.string().min(1).optional(),
+      allowedEnvironments: z.array(z.enum(['local', 'development', 'staging', 'production'])).optional(),
+    },
+    build: (a) => ({
+      method: 'POST',
+      path: `${appPath(a.appId)}/schedules/sync`,
+      body: {
+        ...(a.dryRun === undefined ? {} : { dryRun: a.dryRun }),
+        ...(a.releaseId === undefined ? {} : { releaseId: a.releaseId }),
+        ...(a.allowedEnvironments === undefined ? {} : { allowedEnvironments: a.allowedEnvironments }),
+      },
+    }),
   },
 ];
 

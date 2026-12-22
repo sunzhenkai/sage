@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryScheduleFake } from '@sage/local-fakes';
 import type { ScheduleDefinition, ScheduleOccurrence, SchedulePort, ScheduleRef, ScheduleTriggerEvent } from '@sage/platform-ports';
-import { runScheduleDispatchConformance, runScheduleLifecycleConformance, dispatcherOccurrenceId, dispatcherOccurrenceKey, SCHEDULE_TRIGGER_DISPATCHER_WORKFLOW_TYPE, ScheduleTriggerDispatcher, toTemporalCronExpression, type ScheduleConformanceDriver, type ScheduleConformanceEvent } from './index.js';
+import { runScheduleDispatchConformance, runScheduleLifecycleConformance, dispatcherOccurrenceId, dispatcherOccurrenceKey, SCHEDULE_TRIGGER_DISPATCHER_WORKFLOW_TYPE, ScheduleTriggerDispatcher, TemporalScheduleAdapter, toTemporalCronExpression, type ScheduleConformanceDriver, type ScheduleConformanceEvent } from './index.js';
 import * as scheduleWorkflows from './workflows.js';
 
 const baseDefinition: ScheduleDefinition = {
@@ -91,5 +91,40 @@ describe('dispatcher workflow pure semantics', () => {
   it('passes canonical 5-field cron expressions to Temporal without prepending a 6th leading field', () => {
     expect(toTemporalCronExpression('20 * * * *')).toBe('20 * * * *');
     expect(toTemporalCronExpression('  0 9 * * *  ')).toBe('0 9 * * *');
+  });
+
+  it('TemporalScheduleAdapter.update preserves paused state and trigger invokes handle.trigger', async () => {
+    let pausedState = true;
+    let triggerCount = 0;
+    let lastUpdatedSpec: unknown;
+    const fakeClient = {
+      schedule: {
+        getHandle: () => ({
+          update: async (fn: (prev: { state: { paused: boolean }; action: { args: unknown[] } }) => { spec: unknown }) => {
+            const next = fn({ state: { paused: pausedState }, action: { args: [] } });
+            lastUpdatedSpec = next.spec;
+          },
+          trigger: async () => {
+            triggerCount += 1;
+          },
+        }),
+      },
+    };
+    const adapter = new TemporalScheduleAdapter({ client: fakeClient as never });
+    const pausedUpdated = await adapter.update(
+      { ...baseDefinition, trigger: { kind: 'cron', expression: '30 8 * * 1-5', timezone: 'Asia/Shanghai' } },
+      1
+    );
+    expect(pausedUpdated.state).toBe('PAUSED');
+    expect(pausedUpdated.revision).toBe(2);
+    expect(lastUpdatedSpec).toEqual({ cronExpressions: ['30 8 * * 1-5'], timezone: 'Asia/Shanghai' });
+
+    pausedState = false;
+    const activeUpdated = await adapter.update(baseDefinition, 2);
+    expect(activeUpdated.state).toBe('ACTIVE');
+    expect(activeUpdated.revision).toBe(3);
+
+    await adapter.trigger({ tenantId: baseDefinition.tenantId, scheduleId: baseDefinition.scheduleId });
+    expect(triggerCount).toBe(1);
   });
 });

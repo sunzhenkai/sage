@@ -94,14 +94,33 @@ describe('Schedule plane migration', () => {
   });
 });
 
+describe('012_schedule_app_link migration', () => {
+  it('adds app_id, managed_by_app, index, and idempotent backfill with matching rollback', async () => {
+    const sql = await readFile(new URL('../migrations/012_schedule_app_link.sql', import.meta.url), 'utf8');
+    expect(sql.startsWith('BEGIN;')).toBe(true);
+    expect(sql.endsWith('COMMIT;\n')).toBe(true);
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS app_id text');
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS managed_by_app boolean NOT NULL DEFAULT false');
+    expect(sql).toContain('CREATE INDEX IF NOT EXISTS agent_schedules_app_idx ON agent_schedules (tenant_id, app_id, state)');
+    expect(sql).toContain('UPDATE agent_schedules AS s');
+    expect(sql).not.toContain('DROP TABLE');
+
+    const down = await readFile(new URL('../migrations/012_schedule_app_link.down.sql', import.meta.url), 'utf8');
+    expect(down).toContain('DROP INDEX IF EXISTS agent_schedules_app_idx');
+    expect(down).toContain('DROP COLUMN IF EXISTS managed_by_app');
+    expect(down).toContain('DROP COLUMN IF EXISTS app_id');
+  });
+});
+
 describe('migration ordering', () => {
   it('runs the RLS bootstrap before any migration whose table policies reference sage_security', async () => {
     const source = await readFile(new URL('./index.ts', import.meta.url), 'utf8');
-    const list: string[] = source.match(/'(?:001|002|003|004|005|006|007|008|009|010|011)_[a-z0-9_]+\.sql'/g) ?? [];
-    expect(list.length).toBeGreaterThanOrEqual(11);
+    const list: string[] = source.match(/'(?:001|002|003|004|005|006|007|008|009|010|011|012)_[a-z0-9_]+\.sql'/g) ?? [];
+    expect(list.length).toBeGreaterThanOrEqual(12);
     expect(list.indexOf("'004_production_rls_bootstrap.sql'")).toBeGreaterThan(-1);
     expect(list.indexOf("'004_production_rls_bootstrap.sql'")).toBeLessThan(list.indexOf("'005_production_governance_core.sql'"));
-    expect(list.indexOf("'010_agent_apps.sql'")).toBe(list.length - 2);
-    expect(list.indexOf("'011_agent_release_channel_history.sql'")).toBe(list.length - 1);
+    expect(list.indexOf("'010_agent_apps.sql'")).toBe(list.length - 3);
+    expect(list.indexOf("'011_agent_release_channel_history.sql'")).toBe(list.length - 2);
+    expect(list.indexOf("'012_schedule_app_link.sql'")).toBe(list.length - 1);
   });
 });

@@ -141,9 +141,20 @@ export const providerConnectionTools: readonly ToolDef[] = [
 export const scheduleTools: readonly ToolDef[] = [
   {
     name: 'schedule_list',
-    description: 'List schedules.',
-    schema: {},
-    build: () => ({ method: 'GET', path: '/v1/schedules' }),
+    description: 'List schedules with optional appId, task, or state (ACTIVE|PAUSED) filters.',
+    schema: {
+      appId: z.string().min(1).optional(),
+      task: z.string().min(1).optional(),
+      state: z.enum(['ACTIVE', 'PAUSED']).optional(),
+    },
+    build: (a) => {
+      const query = omitUndefined({ appId: a.appId, task: a.task, state: a.state });
+      return {
+        method: 'GET',
+        path: '/v1/schedules',
+        ...(Object.keys(query).length === 0 ? {} : { query }),
+      };
+    },
   },
   {
     name: 'schedule_create',
@@ -165,15 +176,39 @@ export const scheduleTools: readonly ToolDef[] = [
   },
   {
     name: 'schedule_update',
-    description: 'Update a schedule\'s runtimeEnv binding.',
+    description: 'Update a schedule definition (trigger, invocation/params, policies, budget, preflight, displayName) and/or runtimeEnv binding, syncing the scheduler facility atomically.',
     schema: {
       scheduleId: z.string().min(1),
-      runtimeEnv: z.record(z.string(), z.unknown()).optional(),
+      displayName: z.union([z.string(), z.null()]).optional(),
+      trigger: z.unknown().optional(),
+      invocation: z.unknown().optional(),
+      params: z.union([z.record(z.string(), z.union([z.string(), z.number()])), z.null()]).optional(),
+      overlapPolicy: z.enum(['SKIP', 'ALLOW', 'BUFFER_ONE']).optional(),
+      misfirePolicy: z.enum(['SKIP', 'CATCH_UP_ONE']).optional(),
+      releaseBinding: z.unknown().optional(),
+      releaseId: z.string().min(1).optional(),
+      targetConstraints: z.unknown().optional(),
+      budget: z.unknown().optional(),
+      preflight: z.unknown().optional(),
+      runtimeEnv: z.union([z.record(z.string(), z.unknown()), z.null()]).optional(),
     },
     build: (a) => ({
       method: 'PUT',
       path: `/v1/schedules/${encodeURIComponent(String(a.scheduleId ?? ''))}`,
-      body: a.runtimeEnv === undefined ? {} : { runtimeEnv: a.runtimeEnv },
+      body: {
+        ...(a.displayName === undefined ? {} : { displayName: a.displayName }),
+        ...(a.trigger === undefined ? {} : { trigger: a.trigger }),
+        ...(a.invocation === undefined ? {} : { invocation: a.invocation }),
+        ...(a.params === undefined ? {} : { params: a.params }),
+        ...(a.overlapPolicy === undefined ? {} : { overlapPolicy: a.overlapPolicy }),
+        ...(a.misfirePolicy === undefined ? {} : { misfirePolicy: a.misfirePolicy }),
+        ...(a.releaseBinding === undefined ? {} : { releaseBinding: a.releaseBinding }),
+        ...(a.releaseId === undefined ? {} : { releaseId: a.releaseId }),
+        ...(a.targetConstraints === undefined ? {} : { targetConstraints: a.targetConstraints }),
+        ...(a.budget === undefined ? {} : { budget: a.budget }),
+        ...(a.preflight === undefined ? {} : { preflight: a.preflight }),
+        ...(a.runtimeEnv === undefined ? {} : { runtimeEnv: a.runtimeEnv }),
+      },
     }),
   },
   {
@@ -191,6 +226,12 @@ export const scheduleTools: readonly ToolDef[] = [
       path: `/v1/schedules/${a.scheduleId}/triggers`,
       ...(a.limit === undefined ? {} : { query: { limit: a.limit } }),
     }),
+  },
+  {
+    name: 'schedule_trigger',
+    description: 'Manually trigger an immediate run for an ACTIVE schedule.',
+    schema: { scheduleId: z.string().min(1) },
+    build: (a) => ({ method: 'POST', path: `/v1/schedules/${encodeURIComponent(String(a.scheduleId ?? ''))}/trigger` }),
   },
   {
     name: 'schedule_pause',

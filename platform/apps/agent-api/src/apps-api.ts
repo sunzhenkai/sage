@@ -20,6 +20,7 @@ import {
   type StoredRelease,
 } from '@sage/agent-release-registry';
 import type { AuthenticatedPrincipal } from '@sage/app-contracts';
+import type { ScheduleControlStore, SchedulePort, ScheduleSnapshot } from '@sage/platform-ports';
 import {
   extractAssetContents,
   extractAssetPreviews,
@@ -27,6 +28,7 @@ import {
   loadSourcePackageFromFiles,
   releaseSummary,
 } from './app-release-payload.js';
+import { validateScheduleBindingAgainstManifest } from './schedules-api.js';
 
 export interface AppsPrincipalAuthenticator {
   authenticateRequest?(request: FastifyRequest): Promise<AuthenticatedPrincipal | undefined> | AuthenticatedPrincipal | undefined;
@@ -41,6 +43,11 @@ export interface RegisterAppsRoutesOptions {
   readonly authenticator: AppsPrincipalAuthenticator;
   readonly engineIds?: readonly string[];
   readonly kernelContractMajor?: number;
+  /** 可选：注入 schedule 控制面与设施适配器，启用发版兼容性闸门与删 App 保护闸门。 */
+  readonly schedules?: {
+    readonly store: Pick<ScheduleControlStore, 'listRecords' | 'replaceRecord'>;
+    readonly adapter: Pick<SchedulePort, 'remove'>;
+  };
 }
 
 const APP_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,126}[a-z0-9])?$/;
@@ -68,7 +75,8 @@ export const PutAppDraftRequestSchema = Type.Object({
 export type PutAppDraftRequest = Static<typeof PutAppDraftRequestSchema>;
 
 export const PublishAppReleaseRequestSchema = Type.Object({
-  baseRevision: Type.Integer({ minimum: 0 })
+  baseRevision: Type.Integer({ minimum: 0 }),
+  allowBreakingSchedules: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 export type PublishAppReleaseRequest = Static<typeof PublishAppReleaseRequestSchema>;
 
@@ -287,13 +295,49 @@ export function registerAppsRoutes(app: FastifyInstance, options: RegisterAppsRo
     }
   );
 
-  app.delete<{ Params: { appId: string } }>('/v1/apps/:appId', async (request, reply) => {
+  app.delete<{ Params: { appId: string }; Querystring: { cascadeSchedules?: string } }>('/v1/apps/:appId', async (request, reply) => {
     const principal = await principalFor(request, options);
     if (!principal) return unauthorized(reply);
     const existing = await options.store.getApp(options.tenantId, request.params.appId);
     if (existing === undefined) {
       // 幂等：不存在或已删除都视为成功
       return reply.code(200).send({ schemaVersion: 'AppDelete.v1', appId: request.params.appId, status: 'deleted' });
+    }
+    const cascadeSchedules = request.query.cascadeSchedules === 'true';
+    const deletedScheduleIds: string[] = [];
+    if (options.schedules !== undefined) {
+      const bound = await options.schedules.store.listRecords(options.tenantId, {
+        appId: request.params.appId,
+        limit: 200,
+      });
+      const liveSchedules = bound.filter((record) => record.state !== 'DELETED');
+      if (liveSchedules.length > 0 && !cascadeSchedules) {
+        return sendError(
+          reply,
+          409,
+          'APP_HAS_ACTIVE_SCHEDULES',
+          `App '${request.params.appId}' has ${liveSchedules.length} active or paused schedule(s); delete them first or pass ?cascadeSchedules=true`,
+          false,
+          { scheduleIds: liveSchedules.map((record) => record.definition.scheduleId) }
+        );
+      }
+      if (liveSchedules.length > 0 && cascadeSchedules) {
+        const nowMs = Date.now();
+        for (const record of liveSchedules) {
+          await options.schedules.adapter.remove({
+            tenantId: options.tenantId,
+            scheduleId: record.definition.scheduleId,
+          });
+          const deletedRecord: ScheduleSnapshot = {
+            ...record,
+            state: 'DELETED',
+            revision: record.revision + 1,
+            updatedAtMs: nowMs,
+          };
+          await options.schedules.store.replaceRecord(deletedRecord);
+          deletedScheduleIds.push(record.definition.scheduleId);
+        }
+      }
     }
     let deleted;
     try {
@@ -302,7 +346,13 @@ export function registerAppsRoutes(app: FastifyInstance, options: RegisterAppsRo
       return mapped(reply, cause);
     }
     if (deleted === undefined) return reply.code(200).send({ schemaVersion: 'AppDelete.v1', appId: request.params.appId, status: 'deleted' });
-    return reply.code(200).send({ schemaVersion: 'AppDelete.v1', appId: deleted.appId, status: deleted.status, deletedAt: deleted.deletedAt });
+    return reply.code(200).send({
+      schemaVersion: 'AppDelete.v1',
+      appId: deleted.appId,
+      status: deleted.status,
+      deletedAt: deleted.deletedAt,
+      ...(deletedScheduleIds.length === 0 ? {} : { deletedScheduleIds }),
+    });
   });
 
   app.get<{ Params: { appId: string } }>('/v1/apps/:appId/draft', async (request, reply) => {
@@ -402,6 +452,37 @@ export function registerAppsRoutes(app: FastifyInstance, options: RegisterAppsRo
           engineIds,
           kernelContractMajor
         });
+        // 发版兼容性闸门：拦截会破坏既有 FOLLOW 定时任务的变更（显式 allowBreakingSchedules: true 才放行）。
+        if (options.schedules !== undefined) {
+          const bound = await options.schedules.store.listRecords(options.tenantId, {
+            appId: request.params.appId,
+            limit: 200,
+          });
+          const followSchedules = bound.filter(
+            (record) => record.state !== 'DELETED' && record.definition.releaseBinding.strategy === 'FOLLOW'
+          );
+          const scheduleViolations: Array<{ readonly scheduleId: string; readonly task: string; readonly reasons: readonly string[] }> = [];
+          for (const record of followSchedules) {
+            const reasons = validateScheduleBindingAgainstManifest(record.definition.invocation, compiled.assetLock.manifest);
+            if (reasons.length > 0) {
+              scheduleViolations.push({
+                scheduleId: record.definition.scheduleId,
+                task: record.definition.invocation.task,
+                reasons,
+              });
+            }
+          }
+          if (scheduleViolations.length > 0 && request.body.allowBreakingSchedules !== true) {
+            return sendError(
+              reply,
+              409,
+              'RELEASE_BREAKS_SCHEDULES',
+              `Publishing release '${loaded.manifest.version}' would break ${scheduleViolations.length} FOLLOW schedule(s); fix the manifest, update schedules first, or set allowBreakingSchedules: true`,
+              false,
+              { violations: scheduleViolations }
+            );
+          }
+        }
         const release = compiled.release;
         const releasePayload: ReleasePayload = JSON.parse(serializeAgentPackageReleaseV1(release)) as ReleasePayload;
         const result = await options.store.publishAppRelease({
