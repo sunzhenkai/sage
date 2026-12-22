@@ -351,12 +351,18 @@ export interface TaskPackageInputStore {
 export interface TaskPackageRunIndexFilter {
   readonly releaseIds: readonly string[];
   readonly limit: number;
+  readonly taskName?: string;
+  readonly scheduleId?: string;
+  readonly source?: 'manual' | 'schedule';
 }
 export interface TaskPackageRunIndexEntry {
   readonly taskId: string;
   readonly releaseId: string;
   readonly releaseDigest: string;
   readonly createdAt: string;
+  readonly taskName?: string;
+  readonly scheduleId?: string;
+  readonly triggerSource?: 'manual' | 'schedule';
 }
 export interface TaskPackageRunIndexStore {
   listPackageRuns(tenantId: string, filter: TaskPackageRunIndexFilter): Promise<readonly TaskPackageRunIndexEntry[]>;

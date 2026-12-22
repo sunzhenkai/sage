@@ -35,7 +35,13 @@ interface Harness {
   readonly entries: TaskPackageRunIndexEntry[];
   readonly inputs: Map<string, TaskPackageInputRecord>;
   readonly views: Map<string, TaskProjectionView>;
-  readonly listCalls: { readonly releaseIds: readonly string[]; readonly limit: number }[];
+  readonly listCalls: {
+    readonly releaseIds: readonly string[];
+    readonly limit: number;
+    readonly taskName?: string;
+    readonly scheduleId?: string;
+    readonly source?: 'manual' | 'schedule';
+  }[];
   listFailure?: Error | undefined;
   viewFailure?: Error | undefined;
 }
@@ -57,7 +63,16 @@ async function api(options: { readonly authenticated?: boolean; readonly harness
         harness.listCalls.push(filter);
         if (harness.listFailure !== undefined) throw harness.listFailure;
         return harness.entries
-          .filter((entry) => filter.releaseIds.includes(entry.releaseId))
+          .filter((entry) => {
+            if (!filter.releaseIds.includes(entry.releaseId)) return false;
+            if (filter.taskName !== undefined && entry.taskName !== filter.taskName) return false;
+            if (filter.scheduleId !== undefined && entry.scheduleId !== filter.scheduleId) return false;
+            if (filter.source !== undefined) {
+              const src = entry.triggerSource ?? (entry.taskId.startsWith('pkg-sched-') ? 'schedule' : 'manual');
+              if (src !== filter.source) return false;
+            }
+            return true;
+          })
           .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.taskId.localeCompare(left.taskId))
           .slice(0, filter.limit);
       }
@@ -220,6 +235,52 @@ describe('App run history API', () => {
     });
     harness.viewFailure = new Error('down');
     expect((await app.inject('/v1/apps/demo-app/runs/task-1')).statusCode).toBe(503);
+    await app.close();
+  });
+
+  it('exposes taskName and scheduleId and filters runs by task, scheduleId, and source', async () => {
+    const harness: Harness = { entries: [], inputs: new Map(), views: new Map(), listCalls: [] };
+    const { app } = await api({ harness });
+    const releases = await seedApp(app);
+    harness.entries.push(
+      { taskId: 'pkg-sched-pre-1', releaseId: releases.v2.releaseId, releaseDigest: `sha256:${'a'.repeat(64)}`, createdAt: '2026-10-20T00:03:00.000Z', taskName: 'premarket', scheduleId: 'vanta-premarket', triggerSource: 'schedule' },
+      { taskId: 'pkg-man-pre-2', releaseId: releases.v2.releaseId, releaseDigest: `sha256:${'a'.repeat(64)}`, createdAt: '2026-10-20T00:02:00.000Z', taskName: 'premarket', triggerSource: 'manual' },
+      { taskId: 'pkg-sched-eod-3', releaseId: releases.v2.releaseId, releaseDigest: `sha256:${'a'.repeat(64)}`, createdAt: '2026-10-20T00:01:00.000Z', taskName: 'eod-review', scheduleId: 'vanta-eod', triggerSource: 'schedule' }
+    );
+    harness.inputs.set('tenant-local:pkg-sched-pre-1', {
+      tenantId: 'tenant-local',
+      taskId: 'pkg-sched-pre-1',
+      releaseId: releases.v2.releaseId,
+      releaseDigest: `sha256:${'a'.repeat(64)}`,
+      assembledInput: 'prompt',
+      assetDigests: {},
+      runContract: { task: 'premarket', scheduleId: 'vanta-premarket', triggerSource: 'schedule' },
+      createdAt: '2026-10-20T00:03:00.000Z',
+    });
+
+    const byTask = await app.inject('/v1/apps/demo-app/runs?task=premarket&source=schedule');
+    expect(byTask.statusCode).toBe(200);
+    expect(byTask.json().runs).toMatchObject([
+      { taskId: 'pkg-sched-pre-1', taskName: 'premarket', scheduleId: 'vanta-premarket', source: 'schedule' },
+    ]);
+    expect(harness.listCalls.at(-1)).toMatchObject({ taskName: 'premarket', source: 'schedule' });
+
+    const bySched = await app.inject('/v1/apps/demo-app/runs?scheduleId=vanta-eod');
+    expect(bySched.statusCode).toBe(200);
+    expect(bySched.json().runs).toMatchObject([{ taskId: 'pkg-sched-eod-3', taskName: 'eod-review', scheduleId: 'vanta-eod' }]);
+
+    const badSource = await app.inject('/v1/apps/demo-app/runs?source=cron');
+    expect(badSource.statusCode).toBe(400);
+    expect(badSource.json().error.code).toBe('INVALID_APP_RUN_QUERY');
+
+    const detail = await app.inject('/v1/apps/demo-app/runs/pkg-sched-pre-1');
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().run).toMatchObject({
+      taskId: 'pkg-sched-pre-1',
+      taskName: 'premarket',
+      scheduleId: 'vanta-premarket',
+      source: 'schedule',
+    });
     await app.close();
   });
 });

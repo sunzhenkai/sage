@@ -51,6 +51,18 @@ describe('durable coordinator task persistence migration', () => {
     expect(sql).not.toMatch(/\bTRUNCATE\b/i);
   });
 
+  it('adds the subtask and schedule expression indexes additively and rerunnably (020)', async () => {
+    const sql = await readFile(new URL('../migrations/020_task_package_input_subtask_idx.sql', import.meta.url), 'utf8');
+    expect(sql.startsWith('BEGIN;')).toBe(true);
+    expect(sql.endsWith('COMMIT;\n')).toBe(true);
+    expect(sql).toContain('CREATE INDEX IF NOT EXISTS task_package_input_subtask_idx');
+    expect(sql).toContain("run_contract->>'task'");
+    expect(sql).toContain('CREATE INDEX IF NOT EXISTS task_package_input_schedule_idx');
+    expect(sql).toContain("run_contract->>'scheduleId'");
+    expect(sql).not.toMatch(/DROP\s+TABLE/i);
+    expect(sql).not.toMatch(/DROP\s+COLUMN/i);
+  });
+
   it('exposes the migration metadata as optional additive domain fields', () => {
     expect(Value.Check(TaskLifecyclePathSchema, 'LEGACY_TEMPORAL_TASK')).toBe(true);
     expect(Value.Check(TaskLifecyclePathSchema, 'UNKNOWN_PATH')).toBe(false);

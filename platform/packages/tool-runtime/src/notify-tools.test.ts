@@ -221,4 +221,57 @@ describe('notify-tools', () => {
       publicUrl: 'http://sage.work.lan',
     });
   });
+
+  it('includes taskName in lifecycle/alert subject, tags, and isolates groupKey per subtask/schedule', () => {
+    const premarketFail = formatLifecycleNotification({
+      event: 'failed',
+      severity: 'critical',
+      taskId: 'pkg-sched-vanta-pre-1',
+      context: {
+        instanceName: 'lnv',
+        publicUrl: 'https://sage.example.invalid',
+        appId: 'vanta-schedules',
+        taskName: 'premarket-intel',
+        releaseVersion: '2.0.0',
+        triggerSource: 'schedule',
+        scheduleId: 'vanta-premarket-intel',
+      },
+      errorCode: 'SLICE_FAILED',
+      detail: 'upstream error',
+    });
+    const eodFail = formatLifecycleNotification({
+      event: 'failed',
+      severity: 'critical',
+      taskId: 'pkg-sched-vanta-eod-1',
+      context: {
+        instanceName: 'lnv',
+        publicUrl: 'https://sage.example.invalid',
+        appId: 'vanta-schedules',
+        taskName: 'eod-review',
+        releaseVersion: '2.0.0',
+        triggerSource: 'schedule',
+        scheduleId: 'vanta-eod-review',
+      },
+      errorCode: 'SLICE_FAILED',
+      detail: 'upstream error',
+    });
+
+    expect(premarketFail.title).toBe('[Sage · lnv] 任务失败：vanta-schedules / premarket-intel@2.0.0');
+    expect(eodFail.title).toBe('[Sage · lnv] 任务失败：vanta-schedules / eod-review@2.0.0');
+    expect(deriveNotificationGroupKey(premarketFail.context)).toBe('sage:lnv:vanta-schedules:vanta-premarket-intel:lifecycle');
+    expect(deriveNotificationGroupKey(eodFail.context)).toBe('sage:lnv:vanta-schedules:vanta-eod-review:lifecycle');
+    expect(deriveNotificationGroupKey(premarketFail.context)).not.toBe(deriveNotificationGroupKey(eodFail.context));
+    expect(deriveNotificationTags(premarketFail.context)).toContain('premarket-intel');
+
+    // Manual subtask run isolates groupKey by taskName
+    expect(
+      deriveNotificationGroupKey({
+        instanceName: 'lnv',
+        appId: 'vanta-schedules',
+        taskName: 'weekly-review',
+        triggerSource: 'manual',
+        triggerKind: 'lifecycle',
+      })
+    ).toBe('sage:lnv:vanta-schedules:weekly-review:lifecycle');
+  });
 });

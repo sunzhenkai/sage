@@ -375,6 +375,7 @@ export function createAgentTaskActivities(options: AgentTaskActivityOptions): Ag
           ? {
               ...(packageContract?.appId ? { appId: packageContract.appId } : {}),
               ...(packageContract?.appName ? { appName: packageContract.appName } : {}),
+              ...(packageContract?.task ? { taskName: packageContract.task } : {}),
               ...(packageContract?.releaseVersion ? { releaseVersion: packageContract.releaseVersion } : {}),
               triggerSource: packageContract?.triggerSource ?? (input.taskId.startsWith('pkg-sched-') ? 'schedule' : 'manual'),
               ...(packageContract?.scheduleId ? { scheduleId: packageContract.scheduleId } : {}),

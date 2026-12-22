@@ -21,6 +21,7 @@ export interface NotificationContext {
   readonly taskId?: string;
   readonly appId?: string;
   readonly appName?: string;
+  readonly taskName?: string;
   readonly releaseVersion?: string;
   readonly taskTitle?: string;
   readonly triggerSource?: NotificationTriggerSource;
@@ -116,6 +117,7 @@ export function deriveNotificationTags(context?: NotificationContext): string[] 
     (context.serviceName ?? 'sage').toLowerCase(),
     context.instanceName,
     context.appId ?? context.appName,
+    context.taskName,
     context.event ?? context.triggerKind,
     ...(context.tags ?? []),
   ];
@@ -144,8 +146,14 @@ export function deriveNotificationGroupKey(context?: NotificationContext): strin
     (context.triggerSource === 'standalone' ? 'standalone' : undefined) ??
     asString(context.taskId) ??
     'general';
+  // 多子任务 App 传入 taskName 时，按 scheduleId 或 taskName 隔离分组键，避免不同子任务告警互相折叠掩盖。
+  const taskName = asString(context.taskName);
+  const subScope = taskName ? (asString(context.scheduleId) ?? taskName) : undefined;
   const kind = context.triggerKind === 'agent_alert' ? 'agent' : (context.triggerKind ?? 'lifecycle');
-  return `sage:${instance}:${subject}:${kind}`.replace(/\s+/g, '-').slice(0, 128);
+  const segments = subScope && subScope !== subject
+    ? ['sage', instance, subject, subScope, kind]
+    : ['sage', instance, subject, kind];
+  return segments.join(':').replace(/\s+/g, '-').slice(0, 128);
 }
 
 function formatDurationMs(durationMs: number): string {
@@ -166,7 +174,11 @@ function formatTriggerLabel(context: NotificationContext): string {
 
 function formatSubjectLabel(context: NotificationContext, fallbackTaskId?: string): string {
   const app = asString(context.appName) ?? asString(context.appId);
-  if (app) return context.releaseVersion ? `${app}@${context.releaseVersion}` : app;
+  const taskName = asString(context.taskName);
+  if (app) {
+    const withTask = taskName ? `${app} / ${taskName}` : app;
+    return context.releaseVersion ? `${withTask}@${context.releaseVersion}` : withTask;
+  }
   const title = asString(context.taskTitle);
   if (title) return title;
   return asString(context.taskId) ?? asString(fallbackTaskId) ?? 'unknown-task';
@@ -182,8 +194,12 @@ function formatSourceFooter(
   const effectiveTaskId = asString(context.taskId) ?? asString(taskId);
   const taskUrl = buildTaskUrl(context.publicUrl, effectiveTaskId);
   const app = asString(context.appName) ?? asString(context.appId);
+  const taskName = asString(context.taskName);
   const subject = app
-    ? (context.releaseVersion ? `${app}@${context.releaseVersion}` : app)
+    ? (() => {
+        const withTask = taskName ? `${app} / ${taskName}` : app;
+        return context.releaseVersion ? `${withTask}@${context.releaseVersion}` : withTask;
+      })()
     : asString(context.taskTitle);
   const triggerSuffix =
     context.triggerSource === 'schedule'

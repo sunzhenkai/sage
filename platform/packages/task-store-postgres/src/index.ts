@@ -65,7 +65,13 @@ interface PackageInputRow extends QueryResultRow {
 }
 
 interface PackageRunIndexRow extends QueryResultRow {
-  task_id: string; release_id: string; release_digest: string; created_at: Date | string;
+  task_id: string;
+  release_id: string;
+  release_digest: string;
+  task_name?: string | null;
+  schedule_id?: string | null;
+  trigger_source?: string | null;
+  created_at: Date | string;
 }
 
 interface RunOutputRow extends QueryResultRow {
@@ -163,7 +169,8 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       new URL('../../task-domain/migrations/016_runtime_skills.sql', import.meta.url),
       new URL('../../task-domain/migrations/017_runtime_mcp_servers.sql', import.meta.url),
       new URL('../../task-domain/migrations/018_runtime_notifications.sql', import.meta.url),
-      new URL('../../task-domain/migrations/019_task_description.sql', import.meta.url)
+      new URL('../../task-domain/migrations/019_task_description.sql', import.meta.url),
+      new URL('../../task-domain/migrations/020_task_package_input_subtask_idx.sql', import.meta.url)
     ];
     const migrations = (await Promise.all(migrationUrls.map((url) => readFile(url, 'utf8'))))
       .map((sql) => sql.replace(/^\s*BEGIN;\s*/, '').replace(/\s*COMMIT;\s*$/, '').trim());
@@ -730,18 +737,45 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
       throw new TaskStoreError('listPackageRuns.invalid');
     }
     if (filter.releaseIds.length === 0) return [];
+    const conditions: string[] = ['tenant_id=$1', 'release_id=ANY($2::text[])'];
+    const params: unknown[] = [tenantId, filter.releaseIds];
+    if (filter.taskName !== undefined && filter.taskName.length > 0) {
+      params.push(filter.taskName);
+      conditions.push(`run_contract->>'task'=$${params.length}`);
+    }
+    if (filter.scheduleId !== undefined && filter.scheduleId.length > 0) {
+      params.push(filter.scheduleId);
+      conditions.push(`run_contract->>'scheduleId'=$${params.length}`);
+    }
+    if (filter.source === 'schedule') {
+      conditions.push(`(run_contract->>'triggerSource'='schedule' OR (run_contract->>'triggerSource' IS NULL AND task_id LIKE 'pkg-sched-%'))`);
+    } else if (filter.source === 'manual') {
+      conditions.push(`(run_contract->>'triggerSource'='manual' OR (run_contract->>'triggerSource' IS NULL AND task_id NOT LIKE 'pkg-sched-%'))`);
+    }
+    params.push(filter.limit);
     const result = await this.#query<PackageRunIndexRow>('listPackageRuns', `SELECT
-      task_id, release_id, release_digest, created_at
+      task_id, release_id, release_digest,
+      run_contract->>'task' AS task_name,
+      run_contract->>'scheduleId' AS schedule_id,
+      run_contract->>'triggerSource' AS trigger_source,
+      created_at
       FROM task_package_input
-      WHERE tenant_id=$1 AND release_id=ANY($2::text[])
+      WHERE ${conditions.join(' AND ')}
       ORDER BY created_at DESC, task_id DESC
-      LIMIT $3`, [tenantId, filter.releaseIds, filter.limit]);
-    return result.rows.map((row) => ({
-      taskId: row.task_id,
-      releaseId: row.release_id,
-      releaseDigest: row.release_digest,
-      createdAt: iso(row.created_at)
-    }));
+      LIMIT $${params.length}`, params);
+    return result.rows.map((row) => {
+      const triggerSource =
+        row.trigger_source === 'schedule' || row.trigger_source === 'manual' ? row.trigger_source : undefined;
+      return {
+        taskId: row.task_id,
+        releaseId: row.release_id,
+        releaseDigest: row.release_digest,
+        ...(row.task_name ? { taskName: row.task_name } : {}),
+        ...(row.schedule_id ? { scheduleId: row.schedule_id } : {}),
+        ...(triggerSource ? { triggerSource } : {}),
+        createdAt: iso(row.created_at),
+      };
+    });
   }
 
   #isFailedRunResultRow(row: RunOutputRow): boolean {

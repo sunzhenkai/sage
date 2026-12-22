@@ -89,6 +89,46 @@ export const appTools: readonly ToolDef[] = [
     build: (a) => ({ method: 'GET', path: `${appPath(a.appId)}/releases` }),
   },
   {
+    name: 'app_list_runs',
+    description: 'List runs for an app with optional releaseId, task, scheduleId, source (manual|schedule), and limit filters.',
+    schema: {
+      appId: z.string().min(1),
+      releaseId: z.string().min(1).optional(),
+      task: z.string().min(1).optional(),
+      scheduleId: z.string().min(1).optional(),
+      source: z.enum(['manual', 'schedule']).optional(),
+      limit: z.string().optional(),
+    },
+    build: (a) => {
+      const query = Object.fromEntries(
+        Object.entries({
+          releaseId: a.releaseId,
+          task: a.task,
+          scheduleId: a.scheduleId,
+          source: a.source,
+          limit: a.limit,
+        }).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])
+      );
+      return {
+        method: 'GET',
+        path: `${appPath(a.appId)}/runs`,
+        ...(Object.keys(query).length === 0 ? {} : { query }),
+      };
+    },
+  },
+  {
+    name: 'app_get_run',
+    description: 'Get details for a specific run belonging to an app.',
+    schema: {
+      appId: z.string().min(1),
+      taskId: z.string().min(1),
+    },
+    build: (a) => ({
+      method: 'GET',
+      path: `${appPath(a.appId)}/runs/${encodeURIComponent(a.taskId)}`,
+    }),
+  },
+  {
     name: 'app_list_schedules',
     description: 'List active and paused schedules bound to an app, including next fire time and latest trigger status.',
     schema: { appId: z.string().min(1) },

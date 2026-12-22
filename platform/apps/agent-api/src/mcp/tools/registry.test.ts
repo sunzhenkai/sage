@@ -126,5 +126,11 @@ describe('MCP tool registry 覆盖断言', () => {
       method: 'DELETE',
       path: '/v1/schedules/vanta-premarket/runtime-env',
     });
+    const listRuns = allTools.find((t) => t.name === 'app_list_runs');
+    expect(listRuns?.build({ appId: 'vanta-schedules', task: 'premarket', source: 'schedule' })).toEqual({
+      method: 'GET',
+      path: '/v1/apps/vanta-schedules/runs',
+      query: { task: 'premarket', source: 'schedule' },
+    });
   });
 });

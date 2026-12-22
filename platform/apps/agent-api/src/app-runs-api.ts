@@ -29,6 +29,8 @@ interface AppRunSummary {
   readonly taskId: string;
   readonly releaseId: string;
   readonly releaseVersion?: string;
+  readonly taskName?: string;
+  readonly scheduleId?: string;
   readonly description?: string;
   readonly source: 'manual' | 'schedule';
   readonly status: AppRunStatus;
@@ -42,19 +44,66 @@ interface AppRunSummary {
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 const RELEASE_ID = /^sha256:[a-f0-9]{64}$/;
+const ALLOWED_QUERY_KEYS = new Set(['releaseId', 'limit', 'task', 'scheduleId', 'source']);
+const TASK_NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
+const SCHEDULE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{2,127}$/;
 
 function sendError(reply: FastifyReply, status: number, code: string, message: string, retryable = false): FastifyReply {
   return reply.code(status).send({ error: { code, message, retryable } });
 }
 
-function queryLimit(query: Record<string, unknown>): number | undefined {
-  const unknown = Object.keys(query).filter((key) => key !== 'releaseId' && key !== 'limit');
-  if (unknown.length > 0) return undefined;
-  const raw = query.limit;
-  if (raw === undefined) return DEFAULT_LIMIT;
-  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) return undefined;
-  const value = Number(raw);
-  return Number.isInteger(value) && value >= 1 && value <= MAX_LIMIT ? value : undefined;
+interface ParsedRunQuery {
+  readonly limit: number;
+  readonly taskName?: string;
+  readonly scheduleId?: string;
+  readonly source?: 'manual' | 'schedule';
+}
+
+function parseRunQuery(query: Record<string, unknown>): { readonly ok: true; readonly value: ParsedRunQuery } | { readonly ok: false; readonly message: string } {
+  const unknown = Object.keys(query).filter((key) => !ALLOWED_QUERY_KEYS.has(key));
+  if (unknown.length > 0) return { ok: false, message: `unknown query parameter(s): ${unknown.join(', ')}` };
+  const rawLimit = query.limit;
+  let limit = DEFAULT_LIMIT;
+  if (rawLimit !== undefined) {
+    if (typeof rawLimit !== 'string' || !/^\d+$/.test(rawLimit)) {
+      return { ok: false, message: `limit must be an integer between 1 and ${MAX_LIMIT}` };
+    }
+    const value = Number(rawLimit);
+    if (!Number.isInteger(value) || value < 1 || value > MAX_LIMIT) {
+      return { ok: false, message: `limit must be an integer between 1 and ${MAX_LIMIT}` };
+    }
+    limit = value;
+  }
+  let taskName: string | undefined;
+  if (query.task !== undefined && query.task !== '') {
+    if (typeof query.task !== 'string' || !TASK_NAME_PATTERN.test(query.task)) {
+      return { ok: false, message: 'task must match ^[a-z][a-z0-9-]{0,63}$' };
+    }
+    taskName = query.task;
+  }
+  let scheduleId: string | undefined;
+  if (query.scheduleId !== undefined && query.scheduleId !== '') {
+    if (typeof query.scheduleId !== 'string' || !SCHEDULE_ID_PATTERN.test(query.scheduleId)) {
+      return { ok: false, message: 'scheduleId must match ^[a-z0-9][a-z0-9._-]{2,127}$' };
+    }
+    scheduleId = query.scheduleId;
+  }
+  let source: 'manual' | 'schedule' | undefined;
+  if (query.source !== undefined && query.source !== '') {
+    if (query.source !== 'manual' && query.source !== 'schedule') {
+      return { ok: false, message: "source must be 'manual' or 'schedule'" };
+    }
+    source = query.source;
+  }
+  return {
+    ok: true,
+    value: {
+      limit,
+      ...(taskName === undefined ? {} : { taskName }),
+      ...(scheduleId === undefined ? {} : { scheduleId }),
+      ...(source === undefined ? {} : { source }),
+    },
+  };
 }
 
 function runSummary(
@@ -66,7 +115,9 @@ function runSummary(
     taskId: entry.taskId,
     releaseId: entry.releaseId,
     ...(release === undefined ? {} : { releaseVersion: release.packageVersion }),
-    source: entry.taskId.startsWith('pkg-sched-') ? 'schedule' : 'manual',
+    ...(entry.taskName === undefined ? {} : { taskName: entry.taskName }),
+    ...(entry.scheduleId === undefined ? {} : { scheduleId: entry.scheduleId }),
+    source: entry.triggerSource ?? (entry.taskId.startsWith('pkg-sched-') ? 'schedule' : 'manual'),
     status: view?.status ?? 'pending',
     ...(view === undefined ? {} : {
       ...(view.description === undefined ? {} : { description: view.description }),
@@ -95,8 +146,9 @@ export function registerAppRunsRoutes(app: FastifyInstance, options: RegisterApp
       const app = options.store.getApp(options.tenantId, request.params.appId);
       if (app === undefined) return sendError(reply, 404, 'APP_NOT_FOUND', 'App not found');
       const releases = options.store.listAppReleases(options.tenantId, request.params.appId);
-      const limit = queryLimit(request.query);
-      if (limit === undefined) return sendError(reply, 400, 'INVALID_APP_RUN_QUERY', `limit must be an integer between 1 and ${MAX_LIMIT}`);
+      const parsed = parseRunQuery(request.query);
+      if (!parsed.ok) return sendError(reply, 400, 'INVALID_APP_RUN_QUERY', parsed.message);
+      const { limit, taskName, scheduleId, source } = parsed.value;
       let releaseIds: readonly string[];
       const filteredReleaseId = request.query.releaseId;
       if (filteredReleaseId !== undefined) {
@@ -111,7 +163,13 @@ export function registerAppRunsRoutes(app: FastifyInstance, options: RegisterApp
         releaseIds = releases.map((release) => release.release.releaseId);
       }
       try {
-        const entries = await options.packageRuns.listPackageRuns(options.tenantId, { releaseIds, limit });
+        const entries = await options.packageRuns.listPackageRuns(options.tenantId, {
+          releaseIds,
+          limit,
+          ...(taskName === undefined ? {} : { taskName }),
+          ...(scheduleId === undefined ? {} : { scheduleId }),
+          ...(source === undefined ? {} : { source }),
+        });
         const views = await Promise.all(entries.map((entry) =>
           options.taskViews.getTaskView(options.tenantId, entry.taskId, now(), freshnessThresholdMs)));
         return {
@@ -145,6 +203,9 @@ export function registerAppRunsRoutes(app: FastifyInstance, options: RegisterApp
             taskId: input.taskId,
             releaseId: input.releaseId,
             releaseDigest: input.releaseDigest,
+            ...(input.runContract?.task === undefined ? {} : { taskName: input.runContract.task }),
+            ...(input.runContract?.scheduleId === undefined ? {} : { scheduleId: input.runContract.scheduleId }),
+            ...(input.runContract?.triggerSource === undefined ? {} : { triggerSource: input.runContract.triggerSource }),
             createdAt: input.createdAt
           }, release, view)
         };
