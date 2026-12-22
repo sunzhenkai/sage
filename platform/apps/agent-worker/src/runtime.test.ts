@@ -151,6 +151,12 @@ describe('worker runtime secret master key fail-fast', () => {
       expect(readWorkerRuntimeConfig().taskQueue).toBe('sage-agent-task-v1');
       expect(readWorkerRuntimeConfig().maxConcurrentActivities).toBeUndefined();
 
+      // Empty string from docker-compose ${VAR:-} must fall back to default queue
+      process.env.SAGE_TASK_QUEUE = '';
+      process.env.SAGE_MAX_CONCURRENT_ACTIVITIES = '   ';
+      expect(readWorkerRuntimeConfig().taskQueue).toBe('sage-agent-task-v1');
+      expect(readWorkerRuntimeConfig().maxConcurrentActivities).toBeUndefined();
+
       process.env.SAGE_TASK_QUEUE = 'sage-agent-task-kimi-v1';
       process.env.SAGE_MAX_CONCURRENT_ACTIVITIES = '2';
       expect(readWorkerRuntimeConfig()).toMatchObject({

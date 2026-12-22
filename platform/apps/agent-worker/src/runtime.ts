@@ -51,7 +51,8 @@ export interface WorkerRuntimeConfig {
 }
 
 const env = (name: string, fallback?: string): string => {
-  const value = process.env[name] ?? fallback;
+  const raw = process.env[name]?.trim();
+  const value = raw && raw.length > 0 ? raw : fallback;
   if (!value) throw new Error(`MISSING_RUNTIME_CONFIG:${name}`);
   return value;
 };
