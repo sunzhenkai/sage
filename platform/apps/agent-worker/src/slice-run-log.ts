@@ -236,6 +236,9 @@ export class LiveSliceRunLogSession {
           toolCallCount: event.toolCallCount,
           ...(event.toolNames.length > 0 ? { toolNames: boundedText(event.toolNames.join(', '), 500) } : {}),
           ...(event.textPreview !== undefined && event.textPreview.length > 0 ? { textPreview: boundedText(event.textPreview, 1_000) } : {}),
+          ...(event.outputContractViolation !== undefined && event.outputContractViolation.length > 0
+            ? { outputContractViolation: boundedText(event.outputContractViolation, 1_000) }
+            : {}),
           at
         });
         return;

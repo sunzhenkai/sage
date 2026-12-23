@@ -124,6 +124,7 @@ describe('LiveSliceRunLogSession', () => {
       durationMs: 300,
       toolCallCount: 1,
       toolNames: ['http_probe'],
+      outputContractViolation: "missing required property 'headline' (Bearer secret-leak-999)",
       stopReason: 'toolUse'
     });
     await d2!.recordProgress({
@@ -164,6 +165,11 @@ describe('LiveSliceRunLogSession', () => {
     expect(d2Events.map((e) => e.type)).toEqual([
       'run.started', 'engine.started', 'context.resolved', 'model.completed', 'tool.completed', 'run.completed'
     ]);
+    expect(d2Events[3]?.payload).toMatchObject({
+      turn: 1,
+      outputContractViolation: "missing required property 'headline' (Bearer [REDACTED])"
+    });
+    expect(String(d2Events[3]?.payload.outputContractViolation)).not.toContain('secret-leak-999');
     expect(d2Events[4]?.payload).toMatchObject({
       turn: 1, index: 1, totalInTurn: 1, toolName: 'http_probe', ok: true, durationMs: 85
     });

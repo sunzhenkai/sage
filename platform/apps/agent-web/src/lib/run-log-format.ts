@@ -113,6 +113,7 @@ export function summarizeRunLogEvent(event: RunLogEvent): string {
       }
       const tokens = num(p.tokens);
       if (tokens !== undefined) parts.push(`${tokens} tok`);
+      if (str(p.outputContractViolation) !== undefined) parts.push('output contract violation → repair');
       return parts.join(' · ');
     }
     case 'tool.completed': {
@@ -178,6 +179,10 @@ export function extractDetailSections(event: RunLogEvent): DetailSection[] {
   const err = str(p.error) ?? str(p.message);
   if (err !== undefined && (event.type === 'run.failed' || p.ok === false)) {
     sections.push({ key: 'error', labelKey: 'tasks.runLogs.sectionError', text: err, tone: 'error' });
+  }
+  const violation = str(p.outputContractViolation);
+  if (violation !== undefined) {
+    sections.push({ key: 'violation', labelKey: 'tasks.runLogs.sectionError', text: violation, tone: 'error' });
   }
   const args = str(p.args);
   if (args !== undefined) {

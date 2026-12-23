@@ -43,6 +43,11 @@ describe('run-log-format', () => {
       turn: 1, modelId: 'glm-5.3-flash', ok: true, toolCallCount: 2, toolNames: 'http_probe, tls_probe', tokens: 320
     }))).toBe('turn 1 · glm-5.3-flash · → 2 tool(s): http_probe, tls_probe · 320 tok');
 
+    expect(summarizeRunLogEvent(makeEvent('model.completed', {
+      turn: 1, modelId: 'glm-5.3-flash', ok: true, toolCallCount: 0, stopReason: 'stop', tokens: 320,
+      outputContractViolation: "PACKAGE_OUTPUT_CONTRACT_VIOLATION:$: missing required property 'headline'"
+    }))).toBe('turn 1 · glm-5.3-flash · stop · 320 tok · output contract violation → repair');
+
     expect(summarizeRunLogEvent(makeEvent('tool.completed', {
       turn: 1, index: 2, totalInTurn: 2, toolName: 'tls_probe', ok: false, errorCode: 'TLS_TIMEOUT'
     }))).toBe('T1 [2/2] · tls_probe · error (TLS_TIMEOUT)');
@@ -63,5 +68,14 @@ describe('run-log-format', () => {
     expect(sections.map((s) => s.key)).toEqual(['error', 'args', 'result']);
     expect(sections[1]?.text).toContain('\n  "url": "https://example.com"');
     expect(sections[2]?.text).toContain('\n  "errorCode": "TIMEOUT"');
+
+    const modelSections = extractDetailSections(makeEvent('model.completed', {
+      turn: 1,
+      ok: true,
+      outputContractViolation: "PACKAGE_OUTPUT_CONTRACT_VIOLATION:$: missing required property 'headline'",
+      textPreview: '{"overallStatus":"ok"}'
+    }));
+    expect(modelSections.map((s) => [s.key, s.tone])).toEqual([['violation', 'error'], ['output', undefined]]);
+    expect(modelSections[0]?.text).toContain("missing required property 'headline'");
   });
 });

@@ -78,6 +78,7 @@ export type LiveProviderProgressEvent =
       readonly toolCallCount: number;
       readonly toolNames: readonly string[];
       readonly textPreview?: string;
+      readonly outputContractViolation?: string;
       readonly stopReason: 'stop' | 'toolUse' | 'pause' | 'length';
     }
   | {
@@ -142,6 +143,10 @@ function toHarnessHistory(transcript: readonly LiveProviderTurnMessage[]): Harne
   }));
 }
 
+function formatOutputContractRepairPrompt(violation: string): string {
+  return `Your previous response did not satisfy the required output contract (${violation}). Do NOT invoke any tools (including notification tools); output ONLY a valid JSON object matching the required schema, with no extra commentary.`;
+}
+
 export interface HarnixLiveHarnessOptions {
   readonly route?: LiveProviderRoute;
   readonly transcript: readonly LiveProviderTurnMessage[];
@@ -201,6 +206,7 @@ export class HarnixLiveHarness implements HarnessPort {
   readonly #allowPreparedSkills: boolean;
   #fakeConversation?: HarnessMessage[];
   #repairPrompt?: string | undefined;
+  #repairHistory?: readonly HarnessMessage[] | undefined;
   #outputRepairAttempted = false;
 
   constructor(options: HarnixLiveHarnessOptions) {
@@ -364,8 +370,10 @@ export class HarnixLiveHarness implements HarnessPort {
       });
     }
 
-    const onPermission =
-      this.#kind === 'acp'
+    const isRepairTurn = this.#repairPrompt !== undefined;
+    const onPermission = isRepairTurn
+      ? createPermissionHandlerForMode('deny_all')
+      : this.#kind === 'acp'
         ? this.#permissionModeOverride === 'allow_all'
           ? createPermissionHandlerForMode('allow_all')
           : this.#permissionModeOverride === 'deny_all'
@@ -382,12 +390,15 @@ export class HarnixLiveHarness implements HarnessPort {
               )
         : createPermissionHandlerForMode(this.#permissionModeOverride ?? this.#settings[this.#kind].permissionMode);
 
-    const historyMessages = this.#turnInput
-      ? undefined
-      : toHarnessHistory(this.#transcript.slice(0, Math.max(0, this.#transcript.length - 1)));
+    const historyMessages = isRepairTurn
+      ? this.#repairHistory
+      : this.#turnInput
+        ? undefined
+        : toHarnessHistory(this.#transcript.slice(0, Math.max(0, this.#transcript.length - 1)));
     const lastTranscriptUser = [...this.#transcript].reverse().find((m) => m.role === 'user')?.text;
     const effectiveInput = this.#repairPrompt ?? (this.#turnInput ? request.input : (lastTranscriptUser ?? request.input));
     this.#repairPrompt = undefined;
+    this.#repairHistory = undefined;
 
     const toolStartTimes = new Map<string, { startedAt: number; name: string; input: unknown }>();
     let toolCompletedCount = 0;
@@ -431,10 +442,11 @@ export class HarnixLiveHarness implements HarnessPort {
     };
 
     try {
-      const limitsMaxTurns =
+      const baseLimitsMaxTurns =
         this.#kind === 'acp'
           ? Math.max(1, Math.min(64, request.remaining.toolCalls + 1))
           : Math.max(1, Math.min(this.#settings[this.#kind].maxTurns, Math.max(1, request.remaining.toolCalls + 1)));
+      const limitsMaxTurns = isRepairTurn ? Math.min(2, baseLimitsMaxTurns) : baseLimitsMaxTurns;
       const result = await harness.run(
         {
           runId: request.runId,
@@ -444,6 +456,7 @@ export class HarnixLiveHarness implements HarnessPort {
           systemPrompt: this.#systemPrompt,
           ...(historyMessages !== undefined && historyMessages.length > 0 ? { history: historyMessages } : {}),
           ...(harnessTools.length > 0 ? { tools: harnessTools } : {}),
+          ...(isRepairTurn && this.#kind !== 'acp' && harnessTools.length > 0 ? { toolChoice: 'none' as const } : {}),
           maxTokens,
           limits: {
             maxTurns: limitsMaxTurns,
@@ -472,6 +485,11 @@ export class HarnixLiveHarness implements HarnessPort {
       const modelId = this.#route?.modelId ?? this.#acpAgentId ?? this.#settings.acp.defaultAgentId ?? 'acp';
       const adapterKind = this.#route?.adapterKind ?? 'acp';
 
+      const outputContractViolation =
+        this.#validateFinalOutput !== undefined && !this.#outputRepairAttempted && result.stopReason !== 'paused'
+          ? this.#validateFinalOutput(result.text)
+          : undefined;
+
       await this.#emitProgress({
         kind: 'model.completed',
         turn: request.turn,
@@ -482,6 +500,7 @@ export class HarnixLiveHarness implements HarnessPort {
         toolCallCount: toolCalls,
         toolNames: toolNamesUsed,
         ...(result.text.length > 0 ? { textPreview: result.text.slice(0, 1_000) } : {}),
+        ...(outputContractViolation !== undefined ? { outputContractViolation } : {}),
         stopReason:
           result.stopReason === 'max_tokens'
             ? 'length'
@@ -490,13 +509,21 @@ export class HarnixLiveHarness implements HarnessPort {
               : 'stop',
       });
 
-      if (this.#validateFinalOutput !== undefined && !this.#outputRepairAttempted && result.stopReason !== 'paused') {
-        const violation = this.#validateFinalOutput(result.text);
-        if (violation !== undefined) {
-          this.#outputRepairAttempted = true;
-          this.#repairPrompt = `Your previous response did not satisfy the required output contract (${violation}). Output ONLY a valid JSON object matching the required schema, with no extra commentary.`;
-          return { output: result.text, done: false, toolCalls, tokens };
+      if (outputContractViolation !== undefined) {
+        this.#outputRepairAttempted = true;
+        const turnMessages: HarnessMessage[] =
+          result.messages.length > 0
+            ? [...result.messages]
+            : [
+                { role: 'user', content: effectiveInput },
+                { role: 'assistant', content: result.text },
+              ];
+        if (turnMessages[turnMessages.length - 1]?.role !== 'assistant') {
+          turnMessages.push({ role: 'assistant', content: result.text });
         }
+        this.#repairHistory = [...(historyMessages ?? []), ...turnMessages];
+        this.#repairPrompt = formatOutputContractRepairPrompt(outputContractViolation);
+        return { output: result.text, done: false, toolCalls, tokens };
       }
 
       return {
@@ -580,6 +607,14 @@ export class HarnixLiveHarness implements HarnessPort {
     }
 
     const toolCalls = completion.toolCalls ?? [];
+    const willRunTools = hasTools && toolCalls.length > 0;
+    const outputContractViolation =
+      !willRunTools &&
+      this.#validateFinalOutput !== undefined &&
+      !this.#outputRepairAttempted &&
+      completion.pause !== true
+        ? this.#validateFinalOutput(completion.text)
+        : undefined;
     await this.#emitProgress({
       kind: 'model.completed',
       turn: request.turn,
@@ -590,10 +625,11 @@ export class HarnixLiveHarness implements HarnessPort {
       toolCallCount: toolCalls.length,
       toolNames: toolCalls.map((call) => call.name),
       ...(completion.text.length > 0 ? { textPreview: completion.text.slice(0, 1_000) } : {}),
+      ...(outputContractViolation !== undefined ? { outputContractViolation } : {}),
       stopReason: toolCalls.length > 0 ? 'toolUse' : completion.truncated === true ? 'length' : completion.pause === true ? 'pause' : 'stop',
     });
 
-    if (hasTools && toolCalls.length > 0) {
+    if (willRunTools) {
       if (toolCalls.length > request.remaining.toolCalls) {
         return { output: completion.text, done: false, toolCalls: toolCalls.length, tokens: completion.tokens };
       }
@@ -651,17 +687,14 @@ export class HarnixLiveHarness implements HarnessPort {
       return { output: completion.text, done: false, toolCalls: toolCalls.length, tokens: completion.tokens };
     }
 
-    if (this.#validateFinalOutput !== undefined && !this.#outputRepairAttempted && completion.pause !== true) {
-      const violation = this.#validateFinalOutput(completion.text);
-      if (violation !== undefined) {
-        this.#outputRepairAttempted = true;
-        this.#fakeConversation.push({ role: 'assistant', content: completion.text });
-        this.#fakeConversation.push({
-          role: 'user',
-          content: `Your previous response did not satisfy the required output contract (${violation}). Output ONLY a valid JSON object matching the required schema, with no extra commentary.`,
-        });
-        return { output: completion.text, done: false, toolCalls: 0, tokens: completion.tokens };
-      }
+    if (outputContractViolation !== undefined) {
+      this.#outputRepairAttempted = true;
+      this.#fakeConversation.push({ role: 'assistant', content: completion.text });
+      this.#fakeConversation.push({
+        role: 'user',
+        content: formatOutputContractRepairPrompt(outputContractViolation),
+      });
+      return { output: completion.text, done: false, toolCalls: 0, tokens: completion.tokens };
     }
 
     return {
