@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "vitest run --exclude '**/dist/**' --exclude '**/dist-types/**'"
+  },
   "dependencies": {
     "@sage/agent-client": "workspace:*",
     "@sage/agent-contracts": "workspace:*",

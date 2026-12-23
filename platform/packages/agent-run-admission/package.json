@@ -7,7 +7,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run src/index.test.ts"
+    "test": "vitest run --exclude '**/dist/**' --exclude '**/dist-types/**'"
   },
   "dependencies": {
     "@sage/agent-contracts": "workspace:*",

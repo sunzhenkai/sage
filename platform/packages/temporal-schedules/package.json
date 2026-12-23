@@ -16,7 +16,8 @@
   "scripts": {
     "clean": "rm -rf dist",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --exclude '**/dist/**' --exclude '**/dist-types/**'"
   },
   "dependencies": {
     "@sage/local-fakes": "workspace:*",

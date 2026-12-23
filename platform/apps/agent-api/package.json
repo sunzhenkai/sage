@@ -15,7 +15,8 @@
     "start": "node dist/runtime.js",
     "register-package": "tsx scripts/register-package.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --exclude '**/dist/**' --exclude '**/dist-types/**'"
   },
   "dependencies": {
     "@fastify/multipart": "9.4.0",
