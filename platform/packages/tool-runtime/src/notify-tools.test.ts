@@ -24,35 +24,49 @@ describe('notify-tools', () => {
     expect(JSON.parse(webhook.body)).toMatchObject({ severity: 'warning', title: 'Disk Full', taskId: 't-1' });
 
     const hela = buildChannelRequest(
-      { id: 'h', name: 'Hela', kind: 'hela', config: { baseUrl: 'http://hela.lan', apiKey: 'tok' } },
+      { id: 'h', name: 'Hela', kind: 'hela', config: { baseUrl: 'https://notify.example.invalid', apiKey: 'tok' } },
       msg,
       1_700_000_000_000
     );
-    expect(hela.url).toBe('http://hela.lan/api/v1/messages');
+    expect(hela.url).toBe('https://notify.example.invalid/api/v1/messages');
     expect(hela.headers['Authorization']).toBe('Bearer tok');
-    expect(JSON.parse(hela.body)).toMatchObject({
+    const helaParsed = JSON.parse(hela.body);
+    expect(helaParsed).toMatchObject({
       title: 'Disk Full',
       content: '95% used',
       format: 'markdown',
       level: 'warning',
-      severity: 'warning',
-      source: 'sage',
-      taskId: 't-1',
+      source: 'Sage',
+      meta: {
+        version: 1,
+        sender: { app: 'Sage', trigger: 'system' },
+        subject: { kind: 'task', id: 't-1' },
+        summary: '95% used',
+        occurredAt: '2023-11-14T22:13:20.000Z',
+        fields: [{ label: '任务 ID', value: 't-1', mono: true }],
+      },
     });
+    expect(helaParsed.severity).toBeUndefined();
+    expect(helaParsed.taskId).toBeUndefined();
 
     const helaCrit = buildChannelRequest(
-      { id: 'h', name: 'Hela', kind: 'hela', config: { baseUrl: 'http://hela.lan' } },
+      { id: 'h', name: 'Hela', kind: 'hela', config: { baseUrl: 'https://notify.example.invalid' } },
       { severity: 'critical', title: 'Alert', message: 'Boom' },
       1_700_000_000_000
     );
-    expect(JSON.parse(helaCrit.body)).toMatchObject({ format: 'markdown', level: 'error', severity: 'critical' });
+    const helaCritParsed = JSON.parse(helaCrit.body);
+    expect(helaCritParsed).toMatchObject({ format: 'markdown', level: 'error', source: 'Sage' });
+    expect(helaCritParsed.severity).toBeUndefined();
+    expect(helaCritParsed.meta.subject).toBeUndefined();
 
     const helaInfo = buildChannelRequest(
-      { id: 'h', name: 'Hela', kind: 'hela', config: { baseUrl: 'http://hela.lan' } },
+      { id: 'h', name: 'Hela', kind: 'hela', config: { baseUrl: 'https://notify.example.invalid' } },
       { severity: 'info', title: 'OK', message: 'All good' },
       1_700_000_000_000
     );
-    expect(JSON.parse(helaInfo.body)).toMatchObject({ format: 'markdown', level: 'info', severity: 'info' });
+    const helaInfoParsed = JSON.parse(helaInfo.body);
+    expect(helaInfoParsed).toMatchObject({ format: 'markdown', level: 'info', source: 'Sage' });
+    expect(helaInfoParsed.severity).toBeUndefined();
 
     const feishu = buildChannelRequest(
       { id: 'fs', name: 'Feishu', kind: 'feishu', config: { webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/abc', secret: 'sec' } },
@@ -109,9 +123,9 @@ describe('notify-tools', () => {
       severity: 'warning',
       taskId: 'pkg-123',
       context: {
-        instanceName: 'lnv',
-        publicUrl: 'http://sage.lan/',
-        appId: 'public-host-guard',
+        instanceName: 'edge-1',
+        publicUrl: 'https://sage.example.invalid/',
+        appId: 'host-guard',
         releaseVersion: '2.2.2',
         triggerSource: 'manual',
         modelId: 'glm-5.3-flash',
@@ -124,28 +138,56 @@ describe('notify-tools', () => {
       detail: 'TASK_SLICE_CANCELLED',
     });
 
-    expect(msg.title).toBe('[Sage · lnv] 任务超时/取消：public-host-guard@2.2.2');
-    expect(msg.message).toContain('Sage (lnv)');
-    expect(msg.message).toContain('public-host-guard@2.2.2');
+    expect(msg.title).toBe('任务超时/取消：host-guard@2.2.2');
+    expect(msg.message).toContain('Sage (edge-1)');
+    expect(msg.message).toContain('host-guard@2.2.2');
     expect(msg.message).toContain('glm-5.3-flash');
     expect(msg.message).toContain('298.0s');
     expect(msg.message).toContain('300.0s');
     expect(msg.message).toContain('29');
     expect(msg.message).toContain('notify_send');
-    expect(msg.message).toContain('http://sage.lan/tasks/pkg-123');
+    expect(msg.message).toContain('https://sage.example.invalid/tasks/pkg-123');
 
     const hela = buildChannelRequest(
-      { id: 'hela-ops', name: 'Hela Ops', kind: 'hela', config: { baseUrl: 'http://hela.lan' } },
-      msg
+      { id: 'hela-ops', name: 'Hela Ops', kind: 'hela', config: { baseUrl: 'https://notify.example.invalid' } },
+      msg,
+      1_700_000_000_000
     );
     const helaBody = JSON.parse(hela.body);
     expect(helaBody).toMatchObject({
-      title: '[Sage · lnv] 任务超时/取消：public-host-guard@2.2.2',
+      title: '任务超时/取消：host-guard@2.2.2',
       format: 'markdown',
       level: 'warning',
-      groupKey: 'sage:lnv:public-host-guard:lifecycle',
-      tags: ['sage', 'lnv', 'public-host-guard', 'timeout'],
+      source: 'Sage',
+      groupKey: 'sage:edge-1:host-guard:lifecycle',
+      tags: ['sage', 'edge-1', 'host-guard'],
+      meta: {
+        version: 1,
+        sender: { app: 'Sage', instance: 'edge-1', module: 'host-guard', trigger: 'system' },
+        subject: {
+          kind: 'task',
+          name: 'host-guard@2.2.2',
+          host: 'edge-1',
+          id: 'pkg-123',
+          url: 'https://sage.example.invalid/tasks/pkg-123',
+        },
+        summary: 'ACTIVITY_CANCELLED_OR_TIMED_OUT — TASK_SLICE_CANCELLED',
+        eventType: 'task.timeout',
+        occurredAt: '2023-11-14T22:13:20.000Z',
+        actions: [{ label: '打开运行日志', url: 'https://sage.example.invalid/tasks/pkg-123', style: 'primary' }],
+      },
     });
+    expect(helaBody.severity).toBeUndefined();
+    expect(helaBody.taskId).toBeUndefined();
+    expect(helaBody.meta.fields).toEqual([
+      { label: '实例', value: 'edge-1', mono: true },
+      { label: '触发方式', value: '手动' },
+      { label: '任务', value: 'host-guard@2.2.2', mono: true },
+      { label: '模型', value: 'glm-5.3-flash', mono: true },
+      { label: '耗时', value: '298.0s / 300.0s', tone: 'warning', mono: true },
+      { label: '工具调用', value: '29 次（通知 1 次）' },
+      { label: '任务 ID', value: 'pkg-123', mono: true },
+    ]);
     expect(helaBody.content).not.toContain('来源：');
 
     const okMsg = formatLifecycleNotification({
@@ -153,73 +195,158 @@ describe('notify-tools', () => {
       severity: 'info',
       taskId: 'pkg-sched-guard-1',
       context: {
-        instanceName: 'lnv',
-        publicUrl: 'http://sage.lan',
-        appId: 'public-host-guard',
+        instanceName: 'edge-1',
+        publicUrl: 'https://sage.example.invalid',
+        appId: 'host-guard',
         releaseVersion: '2.2.3',
         triggerSource: 'schedule',
-        scheduleId: 'public-host-guard-hourly',
+        scheduleId: 'host-guard-hourly',
         durationMs: 42_500,
       },
       detail: 'Slice 1 执行完成',
     });
     const helaOk = JSON.parse(
-      buildChannelRequest({ id: 'hela-ops', name: 'Hela Ops', kind: 'hela', config: { baseUrl: 'http://hela.lan' } }, okMsg).body
+      buildChannelRequest(
+        { id: 'hela-ops', name: 'Hela Ops', kind: 'hela', config: { baseUrl: 'https://notify.example.invalid' } },
+        okMsg
+      ).body
     );
+    expect(helaOk.title).toBe('任务完成：host-guard@2.2.3');
     expect(helaOk.level).toBe('success');
-    expect(helaOk.content).toContain('schedule:public-host-guard-hourly');
+    expect(helaOk.tags).toEqual(['sage', 'edge-1', 'host-guard']);
+    expect(helaOk.meta.sender.trigger).toBe('schedule');
+    expect(helaOk.meta.eventType).toBe('task.succeeded');
+    expect(helaOk.meta.summary).toBe('Slice 1 执行完成');
+    expect(helaOk.content).toContain('schedule:host-guard-hourly');
 
     const webhook = JSON.parse(
       buildChannelRequest({ id: 'wh', name: 'WH', kind: 'webhook', config: { url: 'https://hooks.example.invalid/wh' } }, msg).body
     );
-    expect(webhook.groupKey).toBe('sage:lnv:public-host-guard:lifecycle');
-    expect(webhook.context.taskUrl).toBe('http://sage.lan/tasks/pkg-123');
+    expect(webhook.groupKey).toBe('sage:edge-1:host-guard:lifecycle');
+    expect(webhook.context.taskUrl).toBe('https://sage.example.invalid/tasks/pkg-123');
   });
 
-  it('appends automatic source footer and metadata for agent notify_send alerts and test notifications', async () => {
-    let capturedBody = '';
+  it('uses structured meta for hela agent_alert without footer while keeping footer for feishu/dingtalk and test metadata', async () => {
+    const capturedBodies: Record<string, string> = {};
     const tool = createNotifySendTool({
-      channels: [{ id: 'hela-ops', name: 'Hela Ops', kind: 'hela', config: { baseUrl: 'http://hela.lan' } }],
+      channels: [
+        { id: 'hela-ops', name: 'Hela Ops', kind: 'hela', config: { baseUrl: 'https://notify.example.invalid' } },
+        { id: 'fs-ops', name: 'Feishu Ops', kind: 'feishu', config: { webhookUrl: 'https://hooks.example.invalid/feishu' } },
+        { id: 'dt-ops', name: 'DingTalk Ops', kind: 'dingtalk', config: { webhookUrl: 'https://hooks.example.invalid/dingtalk' } },
+      ],
       maxAlerts: 2,
-      urlPolicy: { deploymentMode: 'local', localAllowlist: '*.lan' },
+      urlPolicy: { deploymentMode: 'local' },
       taskId: 'pkg-abc',
       context: {
-        instanceName: 'lnv',
-        publicUrl: 'http://sage.lan',
-        appId: 'public-host-guard',
+        instanceName: 'edge-1',
+        publicUrl: 'https://sage.example.invalid',
+        appId: 'host-guard',
         releaseVersion: '2.2.3',
         triggerSource: 'schedule',
-        scheduleId: 'public-host-guard-hourly',
+        scheduleId: 'host-guard-hourly',
       },
       sendImpl: async (ch, m) => {
-        capturedBody = buildChannelRequest(ch, m).body;
+        capturedBodies[ch.kind] = buildChannelRequest(ch, m, 1_700_000_000_000).body;
         return { ok: true, status: 'sent', httpStatus: 201, payloadPreview: 'ok' };
       },
     });
 
     const res = await tool.execute({ severity: 'info', title: '公网安全巡检', message: '一切正常' }, new AbortController().signal);
     expect(res.isError).toBe(false);
-    const parsed = JSON.parse(capturedBody);
-    expect(parsed.title).toBe('公网安全巡检');
-    expect(parsed.content).toContain('一切正常');
-    expect(parsed.content).toContain('> 来源：Sage (lnv) · public-host-guard@2.2.3 (schedule:public-host-guard-hourly) · `pkg-abc` · [查看任务](http://sage.lan/tasks/pkg-abc)');
-    expect(parsed.groupKey).toBe('sage:lnv:public-host-guard:agent');
-    expect(parsed.tags).toEqual(['sage', 'lnv', 'public-host-guard', 'agent_alert']);
+
+    const parsedHela = JSON.parse(capturedBodies['hela']!);
+    expect(parsedHela.title).toBe('公网安全巡检');
+    expect(parsedHela.source).toBe('Sage');
+    expect(parsedHela.content).toBe('一切正常');
+    expect(parsedHela.content).not.toContain('来源：');
+    expect(parsedHela.severity).toBeUndefined();
+    expect(parsedHela.taskId).toBeUndefined();
+    expect(parsedHela.groupKey).toBe('sage:edge-1:host-guard:agent');
+    expect(parsedHela.tags).toEqual(['sage', 'edge-1', 'host-guard']);
+    expect(parsedHela.meta).toMatchObject({
+      version: 1,
+      sender: { app: 'Sage', instance: 'edge-1', module: 'host-guard', trigger: 'agent' },
+      subject: {
+        kind: 'task',
+        name: 'host-guard@2.2.3',
+        host: 'edge-1',
+        id: 'pkg-abc',
+        url: 'https://sage.example.invalid/tasks/pkg-abc',
+      },
+      summary: '一切正常',
+      eventType: 'agent_alert',
+      occurredAt: '2023-11-14T22:13:20.000Z',
+      actions: [{ label: '打开运行日志', url: 'https://sage.example.invalid/tasks/pkg-abc', style: 'primary' }],
+    });
+
+    // Non-Hela channels keep the source footer
+    const parsedFeishu = JSON.parse(capturedBodies['feishu']!);
+    expect(parsedFeishu.content.text).toContain('来源：Sage (edge-1) · host-guard@2.2.3 (schedule:host-guard-hourly) · pkg-abc · https://sage.example.invalid/tasks/pkg-abc');
+    const parsedDing = JSON.parse(capturedBodies['dingtalk']!);
+    expect(parsedDing.text.content).toContain('来源：Sage (edge-1) · host-guard@2.2.3 (schedule:host-guard-hourly) · pkg-abc · https://sage.example.invalid/tasks/pkg-abc');
 
     const testMsg = formatChannelTestNotification({
       channelId: 'hela-ops',
       channelName: 'Hela Ops',
       channelKind: 'hela',
-      instanceName: 'lnv',
-      publicUrl: 'http://sage.lan',
+      instanceName: 'edge-1',
+      publicUrl: 'https://sage.example.invalid',
     });
-    expect(testMsg.title).toBe('[Sage · lnv] 渠道测试：Hela Ops');
-    expect(deriveNotificationGroupKey(testMsg.context)).toBe('sage:lnv:hela-ops:test');
-    expect(deriveNotificationTags({ instanceName: ' lnv ', tags: ['#ops', '__untagged__', 'a,b'] })).toEqual(['sage', 'lnv', 'ops', 'a-b']);
-    expect(resolveSageInstanceIdentity({ SAGE_INSTANCE_NAME: 'msa', SAGE_PUBLIC_URL: 'http://sage.work.lan/' })).toEqual({
-      instanceName: 'msa',
-      publicUrl: 'http://sage.work.lan',
+    expect(testMsg.title).toBe('渠道测试：Hela Ops');
+    expect(deriveNotificationGroupKey(testMsg.context)).toBe('sage:edge-1:hela-ops:test');
+    const testHela = JSON.parse(
+      buildChannelRequest(
+        { id: 'hela-ops', name: 'Hela Ops', kind: 'hela', config: { baseUrl: 'https://notify.example.invalid' } },
+        testMsg,
+        1_700_000_000_000
+      ).body
+    );
+    expect(testHela.tags).toEqual(['sage', 'edge-1']);
+    expect(testHela.meta).toMatchObject({
+      version: 1,
+      sender: { app: 'Sage', instance: 'edge-1', trigger: 'manual' },
+      subject: { kind: 'service', name: 'Hela Ops', host: 'edge-1', id: 'hela-ops', url: 'https://sage.example.invalid' },
+      summary: '连通性测试消息，通道收信正常。',
+      eventType: 'test',
     });
+    expect(testHela.meta.actions).toBeUndefined();
+
+    expect(
+      deriveNotificationTags({
+        instanceName: ' edge-1 ',
+        appId: 'host-guard',
+        taskName: 'host-guard',
+        triggerKind: 'agent_alert',
+        event: 'failed',
+        tags: ['#ops', '__untagged__', 'a,b', 'timeout', 'lifecycle', 'succeeded', 'effect_unknown', 'test'],
+      })
+    ).toEqual(['sage', 'edge-1', 'host-guard', 'ops', 'a-b']);
+    expect(resolveSageInstanceIdentity({ SAGE_INSTANCE_NAME: 'node-2', SAGE_PUBLIC_URL: 'https://sage.example.invalid/' })).toEqual({
+      instanceName: 'node-2',
+      publicUrl: 'https://sage.example.invalid',
+    });
+  });
+
+  it('omits non-http urls from hela meta subject and actions', () => {
+    const req = buildChannelRequest(
+      { id: 'hela-ops', name: 'Hela Ops', kind: 'hela', config: { baseUrl: 'https://notify.example.invalid' } },
+      {
+        severity: 'info',
+        title: 'Run Done',
+        message: 'Done',
+        taskId: 'pkg-unsafe-1',
+        context: {
+          instanceName: 'edge-1',
+          publicUrl: 'javascript:alert(1)',
+          appId: 'demo-app',
+          triggerKind: 'agent_alert',
+        },
+      },
+      1_700_000_000_000
+    );
+    const parsed = JSON.parse(req.body);
+    expect(parsed.meta.subject.url).toBeUndefined();
+    expect(parsed.meta.actions).toBeUndefined();
   });
 
   it('includes taskName in lifecycle/alert subject, tags, and isolates groupKey per subtask/schedule', () => {
@@ -256,12 +383,13 @@ describe('notify-tools', () => {
       detail: 'upstream error',
     });
 
-    expect(premarketFail.title).toBe('[Sage · edge-1] 任务失败：market-schedules / premarket-intel@2.0.0');
-    expect(eodFail.title).toBe('[Sage · edge-1] 任务失败：market-schedules / eod-review@2.0.0');
+    expect(premarketFail.title).toBe('任务失败：market-schedules / premarket-intel@2.0.0');
+    expect(eodFail.title).toBe('任务失败：market-schedules / eod-review@2.0.0');
     expect(deriveNotificationGroupKey(premarketFail.context)).toBe('sage:edge-1:market-schedules:market-premarket-intel:lifecycle');
     expect(deriveNotificationGroupKey(eodFail.context)).toBe('sage:edge-1:market-schedules:market-eod-review:lifecycle');
     expect(deriveNotificationGroupKey(premarketFail.context)).not.toBe(deriveNotificationGroupKey(eodFail.context));
     expect(deriveNotificationTags(premarketFail.context)).toContain('premarket-intel');
+    expect(deriveNotificationTags(premarketFail.context)).not.toContain('failed');
 
     // Manual subtask run isolates groupKey by taskName
     expect(

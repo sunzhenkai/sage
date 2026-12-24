@@ -14,6 +14,59 @@ export type NotificationTriggerKind = 'lifecycle' | 'agent_alert' | 'test';
 export type NotificationLifecycleEvent = 'succeeded' | 'failed' | 'timeout' | 'effect_unknown';
 export type NotificationTriggerSource = 'manual' | 'schedule' | 'standalone' | 'chat';
 
+export type HelaNotificationTrigger = 'event' | 'schedule' | 'alert' | 'agent' | 'manual' | 'system';
+export type HelaNotificationSubjectKind =
+  | 'service'
+  | 'device'
+  | 'host'
+  | 'backup'
+  | 'stock'
+  | 'task'
+  | 'space'
+  | 'repo'
+  | 'general';
+export type HelaNotificationFieldTone = 'default' | 'muted' | 'info' | 'success' | 'warning' | 'error';
+export type HelaNotificationActionStyle = 'primary' | 'default' | 'danger';
+
+export interface HelaNotificationSender {
+  readonly app: string;
+  readonly instance?: string;
+  readonly module?: string;
+  readonly trigger?: HelaNotificationTrigger;
+}
+
+export interface HelaNotificationSubject {
+  readonly kind?: HelaNotificationSubjectKind;
+  readonly name?: string;
+  readonly host?: string;
+  readonly id?: string;
+  readonly url?: string;
+}
+
+export interface HelaNotificationField {
+  readonly label: string;
+  readonly value: string;
+  readonly tone?: HelaNotificationFieldTone;
+  readonly mono?: boolean;
+}
+
+export interface HelaNotificationAction {
+  readonly label: string;
+  readonly url: string;
+  readonly style?: HelaNotificationActionStyle;
+}
+
+export interface HelaNotificationMeta {
+  readonly version: 1;
+  readonly sender: HelaNotificationSender;
+  readonly subject?: HelaNotificationSubject;
+  readonly summary?: string;
+  readonly eventType?: string;
+  readonly occurredAt: string;
+  readonly fields?: readonly HelaNotificationField[];
+  readonly actions?: readonly HelaNotificationAction[];
+}
+
 export interface NotificationContext {
   readonly serviceName?: string;
   readonly instanceName?: string;
@@ -104,9 +157,86 @@ export function buildTaskUrl(publicUrl: string | undefined, taskId: string | und
   return `${base}/tasks/${encodeURIComponent(id)}`;
 }
 
+const STATUS_NOISE_TAGS = new Set([
+  'agent_alert',
+  'lifecycle',
+  'failed',
+  'timeout',
+  'succeeded',
+  'effect_unknown',
+  'test',
+]);
+
+function truncateText(text: string, maxRunes: number): string {
+  const chars = Array.from(text);
+  return chars.length <= maxRunes ? text : chars.slice(0, maxRunes).join('');
+}
+
+function normalizeServiceName(raw: string | undefined): string {
+  const trimmed = asString(raw);
+  if (!trimmed) return 'Sage';
+  return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}`;
+}
+
+function sanitizeHttpUrl(raw: string | undefined, maxLen = 512): string | undefined {
+  const trimmed = asString(raw);
+  if (!trimmed || trimmed.length > maxLen) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+    return trimmed;
+  } catch {
+    return undefined;
+  }
+}
+
+function stripMarkdownToPlainText(raw: string): string {
+  return raw
+    .replace(/^(?:>\s*)+/, '')
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^(?:[-*+]|\d+\.)\s+/, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractNotificationSummary(
+  message: string,
+  triggerKind?: NotificationTriggerKind
+): string | undefined {
+  if (triggerKind === 'lifecycle') {
+    const outcomeMatch = message.match(/^[-*]\s*\*\*(?:结果|原因)\*\*[：:]\s*(.+)$/m);
+    if (outcomeMatch?.[1]) {
+      const cleaned = stripMarkdownToPlainText(outcomeMatch[1]);
+      if (cleaned) return truncateText(cleaned, 200);
+    }
+  }
+  if (triggerKind === 'test') {
+    const noteMatch = message.match(/^[-*]\s*\*\*说明\*\*[：:]\s*(.+)$/m);
+    if (noteMatch?.[1]) {
+      const cleaned = stripMarkdownToPlainText(noteMatch[1]);
+      if (cleaned) return truncateText(cleaned, 200);
+    }
+  }
+  for (const rawLine of message.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (/^[-*_]{3,}$/.test(trimmed)) continue;
+    if (/^```/.test(trimmed)) continue;
+    if (/^\|[\s:|-]+\|$/.test(trimmed)) continue;
+    const cleaned = stripMarkdownToPlainText(trimmed);
+    if (cleaned) return truncateText(cleaned, 200);
+  }
+  return undefined;
+}
+
 function normalizeHelaTag(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
-  const cleaned = raw.trim().replace(/^#+/, '').replace(/[,\r\n\s]+/g, '-').slice(0, 32);
+  const cleaned = truncateText(raw.trim().replace(/^#+/, '').replace(/[,\r\n\s]+/g, '-'), 32);
   if (!cleaned || cleaned === '__untagged__') return undefined;
   return cleaned;
 }
@@ -114,19 +244,20 @@ function normalizeHelaTag(raw: string | undefined): string | undefined {
 export function deriveNotificationTags(context?: NotificationContext): string[] {
   if (!context) return [];
   const raw: Array<string | undefined> = [
-    (context.serviceName ?? 'sage').toLowerCase(),
+    (asString(context.serviceName) ?? 'sage').toLowerCase(),
     context.instanceName,
     context.appId ?? context.appName,
     context.taskName,
-    context.event ?? context.triggerKind,
     ...(context.tags ?? []),
   ];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of raw) {
     const tag = normalizeHelaTag(item);
-    if (!tag || seen.has(tag)) continue;
-    seen.add(tag);
+    if (!tag) continue;
+    const dedupKey = tag.toLowerCase();
+    if (STATUS_NOISE_TAGS.has(dedupKey) || seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
     out.push(tag);
     if (out.length >= 10) break;
   }
@@ -170,6 +301,156 @@ function formatTriggerLabel(context: NotificationContext): string {
   if (context.triggerSource === 'standalone') return '独立任务 (`standalone`)';
   if (context.triggerSource === 'chat') return '对话任务 (`chat`)';
   return '运行任务';
+}
+
+function formatPlainTriggerLabel(context: NotificationContext): string | undefined {
+  if (context.triggerKind === 'test') return '手动测试';
+  if (context.triggerSource === 'schedule') {
+    return context.scheduleId ? `定时 (${context.scheduleId})` : '定时';
+  }
+  if (context.triggerSource === 'manual') return '手动';
+  if (context.triggerSource === 'standalone') return '独立任务';
+  if (context.triggerSource === 'chat') return '对话任务';
+  return undefined;
+}
+
+function resolveSubjectLabel(context: NotificationContext | undefined): string | undefined {
+  if (!context) return undefined;
+  const app = asString(context.appName) ?? asString(context.appId);
+  const taskName = asString(context.taskName);
+  if (app) {
+    const withTask = taskName ? `${app} / ${taskName}` : app;
+    return context.releaseVersion ? `${withTask}@${context.releaseVersion}` : withTask;
+  }
+  const title = asString(context.taskTitle);
+  if (title) return title;
+  if (context.triggerKind === 'test') {
+    return asString(context.channelName) ?? asString(context.channelId);
+  }
+  return undefined;
+}
+
+function buildHelaMeta(
+  message: NotificationMessage,
+  ctx: NotificationContext | undefined,
+  effectiveTaskId: string | undefined,
+  taskUrl: string | undefined,
+  nowMs: number
+): HelaNotificationMeta {
+  const service = normalizeServiceName(ctx?.serviceName);
+  const instance = asString(ctx?.instanceName);
+  const moduleName = asString(ctx?.appId) ?? asString(ctx?.appName);
+  const trigger: HelaNotificationTrigger =
+    ctx?.triggerKind === 'agent_alert'
+      ? 'agent'
+      : ctx?.triggerKind === 'test'
+        ? 'manual'
+        : ctx?.triggerSource === 'schedule'
+          ? 'schedule'
+          : 'system';
+
+  const sender: HelaNotificationSender = {
+    app: service,
+    ...(instance === undefined ? {} : { instance }),
+    ...(moduleName === undefined ? {} : { module: moduleName }),
+    trigger,
+  };
+
+  const subjectLabel = resolveSubjectLabel(ctx);
+  const safeTaskUrl = sanitizeHttpUrl(taskUrl);
+  const isChannelTest = ctx?.triggerKind === 'test' && effectiveTaskId === undefined;
+  const subjectKind: HelaNotificationSubjectKind = isChannelTest ? 'service' : 'task';
+  const subjectId = isChannelTest ? asString(ctx?.channelId) : asString(effectiveTaskId);
+  const subjectUrl = isChannelTest ? sanitizeHttpUrl(ctx?.publicUrl) : safeTaskUrl;
+  const hasSubjectInfo =
+    subjectLabel !== undefined || instance !== undefined || subjectId !== undefined || subjectUrl !== undefined;
+  const subject: HelaNotificationSubject | undefined = hasSubjectInfo
+    ? {
+        kind: subjectKind,
+        ...(subjectLabel === undefined ? {} : { name: truncateText(subjectLabel, 120) }),
+        ...(instance === undefined ? {} : { host: instance }),
+        ...(subjectId === undefined ? {} : { id: subjectId }),
+        ...(subjectUrl === undefined ? {} : { url: subjectUrl }),
+      }
+    : undefined;
+
+  const summary = extractNotificationSummary(message.message, ctx?.triggerKind);
+  const rawEventType = ctx?.event ? `task.${ctx.event}` : ctx?.triggerKind;
+  const eventType = rawEventType ? truncateText(rawEventType, 64) : undefined;
+
+  const fields: HelaNotificationField[] = [];
+  const pushField = (
+    label: string,
+    value: string | undefined,
+    opts?: { readonly tone?: HelaNotificationFieldTone; readonly mono?: boolean }
+  ): void => {
+    if (fields.length >= 8) return;
+    const cleanValue = asString(value);
+    if (!cleanValue) return;
+    fields.push({
+      label: truncateText(label, 24),
+      value: truncateText(cleanValue, 120),
+      ...(opts?.tone === undefined ? {} : { tone: opts.tone }),
+      ...(opts?.mono === undefined ? {} : { mono: opts.mono }),
+    });
+  };
+
+  pushField('实例', instance, { mono: true });
+  if (ctx) {
+    pushField('触发方式', formatPlainTriggerLabel(ctx));
+    if (isChannelTest) {
+      const channelName = asString(ctx.channelName);
+      const channelId = asString(ctx.channelId);
+      const channelLabel =
+        channelName && channelId && channelName !== channelId
+          ? `${channelName} (${channelId})`
+          : (channelName ?? channelId);
+      pushField('渠道', channelLabel, { mono: true });
+    } else {
+      pushField('任务', subjectLabel, { mono: true });
+    }
+    pushField('模型', ctx.modelId, { mono: true });
+    if (ctx.durationMs !== undefined) {
+      const durationText =
+        ctx.timeoutMs !== undefined
+          ? `${formatDurationMs(ctx.durationMs)} / ${formatDurationMs(ctx.timeoutMs)}`
+          : formatDurationMs(ctx.durationMs);
+      pushField('耗时', durationText, {
+        mono: true,
+        ...(ctx.event === 'timeout' ? { tone: 'warning' as const } : {}),
+      });
+    }
+    if (ctx.toolCallsCompleted !== undefined && ctx.toolCallsCompleted > 0) {
+      const notifySuffix =
+        ctx.agentNotifySentCount !== undefined && ctx.agentNotifySentCount > 0
+          ? `（通知 ${ctx.agentNotifySentCount} 次）`
+          : '';
+      pushField('工具调用', `${ctx.toolCallsCompleted} 次${notifySuffix}`);
+    } else if (ctx.agentNotifySentCount !== undefined && ctx.agentNotifySentCount > 0) {
+      pushField('已发通知', `${ctx.agentNotifySentCount} 次`);
+    }
+  }
+  pushField('任务 ID', effectiveTaskId, { mono: true });
+
+  const actions: HelaNotificationAction[] = [];
+  if (safeTaskUrl) {
+    actions.push({
+      label: '打开运行日志',
+      url: safeTaskUrl,
+      style: 'primary',
+    });
+  }
+
+  return {
+    version: 1,
+    sender,
+    ...(subject === undefined ? {} : { subject }),
+    ...(summary === undefined ? {} : { summary }),
+    ...(eventType === undefined ? {} : { eventType }),
+    occurredAt: new Date(nowMs).toISOString(),
+    ...(fields.length > 0 ? { fields } : {}),
+    ...(actions.length > 0 ? { actions } : {}),
+  };
 }
 
 function formatSubjectLabel(context: NotificationContext, fallbackTaskId?: string): string {
@@ -246,7 +527,7 @@ export function formatLifecycleNotification(input: {
   };
   const subject = formatSubjectLabel(fullContext, input.taskId);
   const eventLabel = LIFECYCLE_EVENT_LABELS[input.event];
-  const title = `[${service} · ${instance}] ${eventLabel}：${subject}`.replace(/[\r\n]+/g, ' ').slice(0, 180);
+  const title = truncateText(`${eventLabel}：${subject}`.replace(/[\r\n]+/g, ' '), 180);
   const taskUrl = buildTaskUrl(fullContext.publicUrl, input.taskId);
 
   const lines: string[] = [
@@ -300,7 +581,7 @@ export function formatChannelTestNotification(input: {
   readonly title?: string;
   readonly message?: string;
 }): NotificationMessage {
-  const title = asString(input.title) ?? `[Sage · ${input.instanceName}] 渠道测试：${input.channelName}`;
+  const title = truncateText((asString(input.title) ?? `渠道测试：${input.channelName}`).replace(/[\r\n]+/g, ' '), 200);
   const defaultLines = [
     `- **实例**：\`Sage (${input.instanceName})\`${input.publicUrl ? ` · ${input.publicUrl}` : ''}`,
     `- **渠道**：\`${input.channelName}\`（ID: \`${input.channelId}\`，类型: \`${input.channelKind}\`）`,
@@ -353,18 +634,17 @@ export function buildChannelRequest(
           : message.severity === 'warning'
             ? 'warning'
             : 'info';
-    const footer = ctx?.triggerKind === 'agent_alert' ? formatSourceFooter(ctx, effectiveTaskId, 'markdown') : undefined;
-    const content = footer ? `${message.message}${footer}` : message.message;
+    const source = normalizeServiceName(ctx?.serviceName);
+    const meta = buildHelaMeta(message, ctx, effectiveTaskId, taskUrl, nowMs);
     const body = JSON.stringify({
-      title: message.title,
-      content,
+      title: truncateText(message.title.replace(/[\r\n]+/g, ' ').trim(), 200),
+      content: message.message,
       format: 'markdown',
       level,
-      severity: message.severity,
-      source: 'sage',
-      ...(effectiveTaskId ? { taskId: effectiveTaskId } : {}),
+      source,
       ...(groupKey ? { groupKey } : {}),
       ...(tags.length > 0 ? { tags } : {}),
+      meta,
     });
     return { url, method: 'POST', headers, body, payloadPreview: preview };
   }

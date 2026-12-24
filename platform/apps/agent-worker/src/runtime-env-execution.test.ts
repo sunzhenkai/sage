@@ -713,7 +713,7 @@ describe('S2 worker runtime-env execution', () => {
     expect(capturedToolNames).toEqual(['notify_send']);
     expect(deliveries).toEqual([{ triggerKind: 'lifecycle', status: 'failed', channelId: 'hela-ops' }]);
     expect(sentLifecycleMessages).toHaveLength(1);
-    expect(sentLifecycleMessages[0]?.title).toBe('[Sage · lnv] 任务完成：Notify check');
+    expect(sentLifecycleMessages[0]?.title).toBe('任务完成：Notify check');
     expect(sentLifecycleMessages[0]?.message).toContain('http://sage.lan/tasks/adhoc-notify-1');
     expect(sentLifecycleMessages[0]?.context).toMatchObject({
       instanceName: 'lnv',
@@ -1012,7 +1012,7 @@ describe('S2 worker runtime-env execution', () => {
       triggerKind: 'agent_alert',
     });
     // 2nd: lifecycle timeout alert carries full context, tool progress, notify_send count, and URL
-    expect(sentMessages[1]?.title).toBe('[Sage · lnv] 任务超时/取消：public-host-guard@2.2.2');
+    expect(sentMessages[1]?.title).toBe('任务超时/取消：public-host-guard@2.2.2');
     expect(sentMessages[1]?.message).toContain('glm-5.3-flash');
     expect(sentMessages[1]?.message).toContain('已完成 `2` 次工具调用（已调 `notify_send` 1 次）');
     expect(sentMessages[1]?.message).toContain('http://sage.lan/tasks/pkg-timeout-1');

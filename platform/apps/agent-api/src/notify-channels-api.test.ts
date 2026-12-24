@@ -130,7 +130,7 @@ describe('notify-channels-api', () => {
       payload: {},
     });
     expect(defaultTested.statusCode).toBe(200);
-    expect(capturedMsg?.title).toBe('[Sage · lnv] 渠道测试：Hela Ops');
+    expect(capturedMsg?.title).toBe('渠道测试：Hela Ops');
 
     const deliveries = await app.inject({ method: 'GET', url: '/v1/notify-deliveries' });
     expect(deliveries.statusCode).toBe(200);
