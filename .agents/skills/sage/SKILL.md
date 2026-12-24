@@ -52,13 +52,18 @@ corepack pnpm --filter @sage/agent-web dev   # 本地开发控制台
 验证按改动面选择，**不要默认跑全量**；至少跑相关包测试 + `typecheck`：
 
 ```bash
+corepack pnpm exec vitest run <test-file>   # 局部单文件单测（最快，直接输出 vitest 结果）
+corepack pnpm --filter @sage/<pkg> test     # 单包单测（所有含测试包均由 check:test-scripts 保证 vitest 自动发现）
+corepack pnpm check:test-scripts            # 校验各包 scripts.test 无漏配或硬编码文件清单
 corepack pnpm typecheck
-corepack pnpm test                         # 全量单测（较慢）
+corepack pnpm test                          # 全量单测（较慢）
 corepack pnpm lint
 corepack pnpm check:deps
-corepack pnpm scan:agent-platform-final    # 架构边界/模型/追踪性
-corepack pnpm check:agent-platform-final   # 终版架构完整门禁（重）
+corepack pnpm scan:agent-platform-final     # 架构边界/模型/追踪性
+corepack pnpm check:agent-platform-final    # 终版架构完整门禁（重）
 ```
+
+- 修改 `HarnixLiveHarness` 真实执行行为（如输出契约修复、权限、工具调用）时，单测须覆盖 `packages/harness-harnix/src/index.test.ts` 中的本地 mock OpenAI SSE / mock ACP 真实路径，不可仅测 `createFakeLiveInvoker` 桩路径。
 
 ### 3. 本地服务与运行态契约
 
@@ -66,12 +71,18 @@ corepack pnpm check:agent-platform-final   # 终版架构完整门禁（重）
 - Service Token：`platform/.env` 中 `SAGE_SERVICE_TOKEN` 明文与 `SAGE_SERVICE_TOKEN_HASHES`（`= sha256(token)`，逗号分隔可轮换）成对；缺失或不匹配时强认证链路 fail-closed 401。
 - 鉴权自检：`curl -H "Authorization: Bearer $SAGE_SERVICE_TOKEN" http://127.0.0.1:9610/v1/schedules`（`200` 为通）。
 - 持久化：schedule 控制面（`PostgresScheduleStore`）与 release registry（`postgres-release-store.ts`）均持久化在 Postgres，重建 `agent-api`/`agent-worker` 不会清空已注册 release 与 schedule。
-- App / Schedule 运行态契约：
-  - `POST /v1/releases/:releaseId/runs` 返回 `taskId`，轮询状态、事件与产物走 `/v1/tasks/:taskId`（非 `/v1/runs/:id`）；
-  - `CreatePackageRunRequestSchema` 会把 `string | number` 联合参数强转为 string，数字类输入在 `app.yaml` 中声明为 `type: string`；
-  - Runtime Profile 的 `permissionMode: readonly` 会以 `policy_denied:other` 拦截写/发布类 MCP 工具，仅绑定受控 MCP 工具的专用 Profile 需设为 `allow_all`；
-  - `DELETE /v1/schedules/:id` 等空 body 请求不要附带 `Content-Type: application/json`（Fastify 报 400）；
+- App / 多子任务与源包契约：
+  - `POST /v1/releases/:releaseId/runs` 返回 `taskId`，轮询状态、事件与产物走 `/v1/tasks/:taskId`（非 `/v1/runs/:id`）；多子任务 Release 须显式指定 `task`，请求体由 TypeBox `Value.Check(CreatePackageRunRequestSchema)` 无强转严格校验（`number` 类型参数保持数值，无需改写为 string）；
+  - `app.yaml`（`schemaVersion: '2'`，v2.1 扩展）支持最多 16 个子任务 `tasks[]`，每个子任务可独立声明 `entry` / `references` / `inputs`（`string | number | enum`，与顶层合并）/ `params`（含 `${inputs.<name>}` 绑定）/ `budgets` / `modelRoute` / `capabilityRefs` / `dataSources` / `output` 与声明式定时蓝图 `defaultSchedule`（`scheduleId`、`displayName`、`enabled`、`trigger` cron/interval、`overlapPolicy`、`misfirePolicy`、`budgetRunsPerDay`、`params`、`preflight`）；
   - 双产物（JSON + Markdown）AI App 源包约定见 `platform/examples/ai-apps/README.md`；源包根只允许 `app.yaml` / `output.schema.json` / `prompts/*.md` / `references/*.md`。
+- Schedule 控制面与零 LLM Pre-flight 契约：
+  - `GET /v1/apps/:appId/schedules` 与 `GET /v1/schedules?appId=&task=&state=` 查询调度（App 视角附带 `latestTrigger`）；`DELETE /v1/schedules/:id` 等空 body 请求不要附带 `Content-Type: application/json`（Fastify 报 400）；
+  - `POST /v1/apps/:appId/schedules/sync` 按最新（或指定 `releaseId`）Release 的 `tasks[].defaultSchedule` 声明式同步：**默认 `dryRun: true`**（只返回 `create / update / unchanged / unmanaged / conflicts` 计划），显式传 `dryRun: false` 才落库；仅自动更新 `managedByApp: true` 的调度，手工创建的调度（`managedByApp: false`）归入 `unmanaged` 不覆盖；
+  - `PUT /v1/schedules/:scheduleId` 字段级/全量更新定义（`displayName` / `trigger` / `invocation` / `params` / `overlapPolicy` / `misfirePolicy` / `releaseBinding` / `targetConstraints` / `budget` / `preflight`）与 `runtimeEnv`，原子同步 Temporal 与控制面并重验 manifest 兼容性；
+  - `POST /v1/schedules/:scheduleId/trigger` 对 `ACTIVE` 调度发起一次立即手动触发（返回 `202`；`PAUSED` 返回 `409 SCHEDULE_PAUSED`）；
+  - `SchedulePreflightCondition`（`kind: 'http-json'`）：`url` 支持 `{{env:VAR}}`，`headers` 支持 `{{vault:SECRET}}` 并自动脱敏，禁重定向、1–15s 超时、256 KiB 响应体上限；`jsonPath` 支持纯点路径、非负数组下标与静态数组按键筛选 `key[field=val]`（如 `items[id=foo].status`），与 `equals` 或 `in` 二选一匹配——不满足返回 `skip (PREFLIGHT_CONDITION_UNMET)`，探针异常按 `onError`（默认 `run`，可选 `skip | fail`）处理，SSRF 违规一律 `fail (PREFLIGHT_SSRF_DENIED)`；
+  - `local` 部署模式下，Pre-flight / MCP / Notify 访问内网目标须在环境变量 `SAGE_LOCAL_EGRESS_ALLOWLIST`（逗号/空白分隔，支持精确主机与 `*.suffix` 通配，如 `*.lan,127.0.0.1`）显式放行；云元数据地址始终禁止；
+  - Runtime Profile 的 `permissionMode: readonly` 会以 `policy_denied:other` 拦截写/发布类 MCP 工具，仅绑定受控 MCP 工具的专用 Profile 需设为 `allow_all`。
 - 镜像与代码不一致时先 `docker compose up -d --build --wait agent-api agent-worker` 重建；`agent-web` 大改动后显式重启 dev server。
 - 排查顺序：`docker compose ps` / readyz → `docker compose logs --tail=200 <svc>` → 测试复现 → 代码。
 
@@ -85,7 +96,7 @@ corepack pnpm check:agent-platform-final   # 终版架构完整门禁（重）
 
 ## MCP 接入
 
-`agent-api` 暴露 stateless Streamable HTTP MCP（`http://<host>:9610/mcp`），Bearer API key 复用 `SAGE_SERVICE_TOKEN*`，auth 失败 fail-closed。约 50 个 `{group}_{action}` tools；SSE 端点不映射，用 `chat_get_events` 等拉取。连通性证据：`cd platform/apps/agent-api && node scripts/mcp-evidence.mjs http://127.0.0.1:9610 $SAGE_SERVICE_TOKEN`。
+`agent-api` 暴露 stateless Streamable HTTP MCP（`http://<host>:9610/mcp`），Bearer API key 复用 `SAGE_SERVICE_TOKEN*`，auth 失败 fail-closed。按 `{group}_{action}` 静态映射 `/v1/*` 资源（`chat`、`task`、`app`、`run`、`schedule`、`runtime_profile`、`vault_secret`、`mcp_server`、`notify_*` 等，清单见 `platform/apps/agent-api/src/mcp/tools/registry.ts`）；SSE 端点不映射，用 `chat_get_events` 等拉取。多子任务定时调度相关工具：`app_list_schedules`、`app_sync_schedules`、`app_list_runs`、`schedule_update`、`schedule_trigger`、`schedule_runtime_env_{get,put,delete}`。连通性证据：`cd platform/apps/agent-api && node scripts/mcp-evidence.mjs http://127.0.0.1:9610 $SAGE_SERVICE_TOKEN`。
 
 ## 安全与边界
 
