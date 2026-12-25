@@ -109,4 +109,4 @@ claude mcp add --transport http sage http://127.0.0.1:9610/mcp \
 
 ## 许可证
 
-本仓库目前未声明开源许可证；如需对外分发或复用，请先与维护者确认授权范围。
+[MITNC-1.1](LICENSE)（MIT + No Capture License）
