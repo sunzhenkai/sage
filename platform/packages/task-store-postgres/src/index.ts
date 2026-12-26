@@ -617,22 +617,36 @@ export class PostgresTaskStore implements TaskStorePort, TaskReconciliationStore
   #viewFromRow(row: TaskViewRow, now: Date, thresholdMs: number): TaskProjectionView {
     const routing = this.#routingRecord(row);
     const description = typeof row.description === 'string' && row.description.trim().length > 0 ? row.description : undefined;
+    const timingBase = {
+      createdAt: routing.createdAt,
+      ...(routing.workflowStartedAt === undefined ? {} : { startedAt: routing.workflowStartedAt })
+    };
     if (row.projection_task_id === null || row.projection_updated_at === undefined) return {
       taskId:routing.taskId,taskType:routing.taskType,workflowId:routing.workflowId,targetId:routing.snapshot.targetId,attempt:routing.startEnvelope.input.attempt ?? 1,status:'running',revision:0,
       ...(description===undefined?{}:{description}),
+      ...timingBase,
       freshness:'unavailable',staleReason:routing.status==='target_unavailable'?'target_unavailable':'projection_unavailable',targetSnapshot:routing.snapshot,
       ...(routing.startEnvelope.input.sessionId?{sessionId:routing.startEnvelope.input.sessionId}:{}),...(routing.startEnvelope.input.runId?{runId:routing.startEnvelope.input.runId}:{}),
       ...(routing.startEnvelope.input.messageId?{messageId:routing.startEnvelope.input.messageId}:{})
     };
-    const age = Math.max(0,now.getTime()-new Date(row.projection_updated_at).getTime());
+    const updatedAtIso = iso(row.projection_updated_at);
+    const updatedAtMs = new Date(updatedAtIso).getTime();
+    const age = Math.max(0,now.getTime()-updatedAtMs);
     const status = row.projection_status ?? 'running';
     // 终态投影已定稿、不会再被刷新，age 不代表漂移；只有非终态任务按新鲜度阈值判定。
     const terminal = status==='succeeded'||status==='failed'||status==='cancelled';
     const freshness = !terminal && age > thresholdMs ? 'stale' as const : 'fresh' as const;
+    const startOriginMs = new Date(routing.workflowStartedAt ?? routing.createdAt).getTime();
+    const durationMs = terminal && Number.isFinite(startOriginMs) && Number.isFinite(updatedAtMs)
+      ? Math.max(0, updatedAtMs - startOriginMs)
+      : undefined;
     return {taskId:routing.taskId,taskType:routing.taskType,workflowId:routing.workflowId,targetId:routing.snapshot.targetId,attempt:row.attempt ?? 1,
       status,revision:row.revision ?? 0,
       ...(description===undefined?{}:{description}),
-      projectionUpdatedAt:iso(row.projection_updated_at),freshness,
+      ...timingBase,
+      ...(terminal ? { completedAt: updatedAtIso } : {}),
+      ...(durationMs === undefined ? {} : { durationMs }),
+      projectionUpdatedAt:updatedAtIso,freshness,
       ...(freshness==='stale'?{staleReason:'age_threshold_exceeded' as const}:{}),targetSnapshot:routing.snapshot,
       ...(routing.startEnvelope.input.sessionId?{sessionId:routing.startEnvelope.input.sessionId}:{}),
       ...(routing.startEnvelope.input.runId?{runId:routing.startEnvelope.input.runId}:{}),

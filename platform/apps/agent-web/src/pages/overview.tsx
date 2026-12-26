@@ -7,30 +7,19 @@ import { AreaTrend, BarList, ChartCard, Delta, GhostChart, Heatmap, Legend, Line
 import { Card } from '@/components/ui/misc';
 import { StatusGlyph, ValuePill } from '@/components/bui/atoms';
 import { InsightCards, type InsightPage } from '@/components/bui/insight-cards';
+import { formatElapsed } from '@/components/bui/loading-state';
 import { TaskRows } from '@/components/bui/task-rows';
 import { ListRow, RowMeta, RowTitle } from '@/components/ui/list';
 import { StatusIcon } from '@/components/ui/status';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { isMock, mockCostPer1k, mockProviderUsage, mockTokensPerRun } from '@/lib/mock';
+import { buildDurationHistogram, buildLatencyByDay, collectDurationSamples, median as medianOf, quantile } from '@/lib/overview-metrics';
 import type { ChatRun, TaskStatus } from '@/lib/types';
-import { relativeTime, shortDate } from '@/lib/utils';
+import { localDayKey, recentLocalDays, relativeTime } from '@/lib/utils';
 
 const DAY = 86_400_000;
-const dayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const dayLabel = (ms: number) => shortDate(ms);
-function days(n: number) {
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  return Array.from({ length: n }, (_, i) => { const ms = today.getTime() - (n - 1 - i) * DAY; return { key: dayKey(ms), label: dayLabel(ms) }; });
-}
 const pct = (a: number, b: number) => (b === 0 ? '—' : `${Math.round((a / b) * 100)}%`);
-const durationBuckets: [string, number, number][] = [
-  ['overview.charts.durations.under5', 0, 5],
-  ['overview.charts.durations.to10', 5, 10],
-  ['overview.charts.durations.to20', 10, 20],
-  ['overview.charts.durations.to40', 20, 40],
-  ['overview.charts.durations.over40', 40, Infinity]
-];
 
 export function OverviewPage() {
   const navigate = useNavigate();
@@ -38,36 +27,43 @@ export function OverviewPage() {
   const ct = useChartTheme();
   const [range, setRange] = useState<7 | 14 | 30>(14);
   const sessions = useQuery({ queryKey: ['chat', 'sessions', 'overview'], queryFn: () => api.chat.listSessions({ limit: 50 }) });
-  const tasks = useQuery({ queryKey: ['tasks'], queryFn: () => api.tasks.list({ limit: 200 }) });
+  const tasks = useQuery({ queryKey: ['tasks', 'overview'], queryFn: () => api.tasks.list({ limit: 500 }) });
   const schedules = useQuery({ queryKey: ['schedules'], queryFn: () => api.schedules.list(), retry: false });
   const providers = useQuery({ queryKey: ['providers', 'connections'], queryFn: api.providers.list, retry: false });
   const details = useQueries({ queries: (sessions.data?.items ?? []).slice(0, 30).map((s) => ({ queryKey: ['chat', 'session', s.sessionId], queryFn: () => api.chat.getSession(s.sessionId), staleTime: 60_000 })) });
   const triggerQs = useQueries({ queries: (schedules.data?.schedules ?? []).map((s) => ({ queryKey: ['schedule', s.definition.scheduleId, 'triggers'], queryFn: () => api.schedules.triggers(s.definition.scheduleId, 200), retry: false })) });
 
   const runs: ChatRun[] = useMemo(() => details.flatMap((d) => d.data?.runs ?? []), [details]);
-  const axis = useMemo(() => days(range), [range]);
-  const since = Date.now() - range * DAY;
+  const axis = useMemo(() => recentLocalDays(range), [range]);
+  const since = axis[0]!.date.getTime();
 
   const runSeries: Series[] = [{ key: 'succeeded', label: t('overview.charts.series.succeeded'), color: ct.series[0]! }, { key: 'failed', label: t('overview.charts.series.failed'), color: ct.series[2]! }, { key: 'active', label: t('overview.charts.series.active'), color: ct.series[3]! }];
   const runsByDay = axis.map((d) => {
-    const inDay = runs.filter((r) => r.startedAt.slice(0, 10) === d.key);
+    const inDay = runs.filter((r) => localDayKey(r.startedAt) === d.key);
     return { label: d.label, succeeded: inDay.filter((r) => r.status === 'succeeded').length, failed: inDay.filter((r) => r.status === 'failed').length, active: inDay.filter((r) => r.status === 'active' || r.status === 'paused').length };
   });
-  const sessionsByDay = axis.map((d) => ({ label: d.label, sessions: (sessions.data?.items ?? []).filter((s) => s.createdAt.slice(0, 10) === d.key).length }));
+  const sessionsByDay = axis.map((d) => ({ label: d.label, sessions: (sessions.data?.items ?? []).filter((s) => localDayKey(s.createdAt) === d.key).length }));
   const successByDay = runsByDay.map((d) => ({ label: d.label, rate: d.succeeded + d.failed === 0 ? 0 : Math.round((d.succeeded / (d.succeeded + d.failed)) * 100) }));
   const taskStatus: TaskStatus[] = ['running', 'succeeded', 'failed', 'paused', 'cancelled', 'effect_unknown'];
   const allTasks = tasks.data?.tasks ?? [];
   const tasksByType = Object.entries(allTasks.reduce<Record<string, number>>((acc, x) => { const k = x.taskType ?? 'unknown'; acc[k] = (acc[k] ?? 0) + 1; return acc; }, {})).sort((a, b) => b[1] - a[1]);
   const triggers = triggerQs.flatMap((q) => q.data?.events ?? []);
   const triggerSeries: Series[] = [{ key: 'SUCCEEDED', label: t('overview.charts.series.succeeded'), color: ct.series[1]! }, { key: 'FAILED', label: t('overview.charts.series.failed'), color: ct.series[2]! }, { key: 'SKIPPED', label: t('overview.charts.series.skipped'), color: ct.series[3]! }, { key: 'MISSED', label: t('overview.charts.series.missed'), color: ct.series[4]! }];
-  const triggersByDay = axis.map((d) => { const inDay = triggers.filter((e) => dayKey(e.occurredAtMs) === d.key); return { label: d.label, SUCCEEDED: inDay.filter((e) => e.kind === 'SUCCEEDED').length, FAILED: inDay.filter((e) => e.kind === 'FAILED').length, SKIPPED: inDay.filter((e) => e.kind === 'SKIPPED').length, MISSED: inDay.filter((e) => e.kind === 'MISSED').length }; });
-  const durations = runs.filter((r) => r.completedAt).map((r) => (new Date(r.completedAt!).getTime() - new Date(r.startedAt).getTime()) / 1000);
-  const durationData = durationBuckets.map(([key, lo, hi]) => ({ label: t(key), runs: durations.filter((d) => d >= lo && d < hi).length }));
-  const median = durations.length ? [...durations].sort((a, b) => a - b)[Math.floor(durations.length / 2)]! : 0;
+  const triggersByDay = axis.map((d) => { const inDay = triggers.filter((e) => localDayKey(e.occurredAtMs) === d.key); return { label: d.label, SUCCEEDED: inDay.filter((e) => e.kind === 'SUCCEEDED').length, FAILED: inDay.filter((e) => e.kind === 'FAILED').length, SKIPPED: inDay.filter((e) => e.kind === 'SKIPPED').length, MISSED: inDay.filter((e) => e.kind === 'MISSED').length }; });
+  const durationSamples = useMemo(() => collectDurationSamples(runs, allTasks, since), [runs, allTasks, since]);
+  const durations = durationSamples.map((s) => s.durationSec);
+  const durationData = buildDurationHistogram(durationSamples, t);
+  const durationSeries: Series[] = [
+    { key: 'tasks', label: t('overview.charts.series.tasks'), color: ct.series[3]! },
+    { key: 'chat', label: t('overview.charts.series.chat'), color: ct.series[0]! }
+  ];
+  const median = medianOf(durations);
+  const medianLabel = durations.length ? formatElapsed(median * 1000) : '—';
+  const p95Label = durations.length ? formatElapsed(quantile(durations, 0.95) * 1000) : '—';
+  const durationCountByDay = axis.map((d) => durationSamples.filter((s) => localDayKey(s.startedMs) === d.key).length);
 
   const recentRuns = runs.filter((r) => new Date(r.startedAt).getTime() >= since);
-  const q = (xs: number[], p: number) => { if (!xs.length) return 0; const s = [...xs].sort((a, b) => a - b); return Math.round(s[Math.min(s.length - 1, Math.floor(p * s.length))]! * 10) / 10; };
-  const latencyByDay = axis.map((d) => { const xs = runs.filter((r) => r.completedAt && r.startedAt.slice(0, 10) === d.key).map((r) => (new Date(r.completedAt!).getTime() - new Date(r.startedAt).getTime()) / 1000); return { label: d.label, p50: q(xs, 0.5), p95: q(xs, 0.95) }; });
+  const latencyByDay = buildLatencyByDay(durationSamples, axis);
   const tokensByDay = runsByDay.map((d) => ({ label: d.label, tokens: Math.round((d.succeeded + d.failed + d.active) * mockTokensPerRun / 100) / 10 }));
   const totalK = tokensByDay.reduce((a, b) => a + b.tokens, 0);
   const WEEKS = 12;
@@ -94,7 +90,7 @@ export function OverviewPage() {
       series: [{ name: t('overview.charts.series.succeeded'), color: ct.series[0]!, value: succeeded, delta: t('overview.insights.runs.finishedDelta', { pct: pct(succeeded, succeeded + failed) }), positive: true, data: runsByDay.map((d) => d.succeeded) },
         { name: t('overview.charts.series.failed'), color: ct.series[2]!, value: failed, delta: signed(failTrend), positive: false, data: runsByDay.map((d) => d.failed) }] }] : []),
     ...(sum(sessionsByDay.map((d) => d.sessions)) ? [{ key: 'sessions', snapshot: t('overview.insights.sessions.snapshot', { range }), prompt: t('overview.insights.sessions.prompt'),
-      sentence: <>{t('overview.insights.sessions.lead')} <ValuePill value={sum(sessionsByDay.map((d) => d.sessions))} /> {t('overview.insights.sessions.middle')} {sessTrend >= 0 ? t('overview.insights.up') : t('overview.insights.down')} <ValuePill value={signed(sessTrend)} positive={sessTrend >= 0} /> {t('overview.insights.sessions.tail')} <ValuePill value={durations.length ? `${median.toFixed(1)}s` : '—'} />{t('overview.insights.sessions.end')}</>,
+      sentence: <>{t('overview.insights.sessions.lead')} <ValuePill value={sum(sessionsByDay.map((d) => d.sessions))} /> {t('overview.insights.sessions.middle')} {sessTrend >= 0 ? t('overview.insights.up') : t('overview.insights.down')} <ValuePill value={signed(sessTrend)} positive={sessTrend >= 0} /> {t('overview.insights.sessions.tail')} <ValuePill value={medianLabel} />{t('overview.insights.sessions.end')}</>,
       series: [{ name: t('overview.charts.series.sessions'), color: ct.series[0]!, value: sum(sessionsByDay.map((d) => d.sessions)), delta: signed(sessTrend), positive: sessTrend >= 0, data: sessionsByDay.map((d) => d.sessions) },
         { name: t('overview.charts.series.runs'), color: ct.series[1]!, value: recentRuns.length, data: runsByDay.map((d) => d.succeeded + d.failed + d.active) }] }] : []),
     ...(trigOk + trigBad ? [{ key: 'schedules', snapshot: t('overview.insights.schedules.snapshot'), prompt: t('overview.insights.schedules.prompt'),
@@ -114,8 +110,8 @@ export function OverviewPage() {
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-12">
           <div className="h-full lg:col-span-3"><StatTile label={t('overview.stats.sessions')} value={sessionsByDay.reduce((a, b) => a + b.sessions, 0)} delta={t('overview.stats.lastDays', { days: range })} spark={sessionsByDay.map((d) => d.sessions)} color={ct.series[0]!} /></div>
           <div className="h-full lg:col-span-3"><StatTile label={t('overview.stats.runSuccessRate')} value={pct(succeeded, succeeded + failed)} delta={t('overview.stats.finishedRuns', { done: succeeded, total: succeeded + failed })} spark={successByDay.map((d) => d.rate)} color={ct.series[1]!} /></div>
-          <div className="h-full lg:col-span-3"><StatTile label={t('overview.stats.activeTasks')} value={allTasks.filter((x) => x.status === 'running' || x.status === 'paused').length} delta={t('overview.stats.tasksTotal', { count: allTasks.length })} spark={axis.map((d) => allTasks.filter((x) => String(x.projectionUpdatedAt ?? '').slice(0, 10) === d.key).length)} color={ct.series[3]!} /></div>
-          <div className="h-full lg:col-span-3"><StatTile label={t('overview.stats.medianRunTime')} value={durations.length ? `${median.toFixed(1)}s` : '—'} delta={t('overview.stats.completedRuns', { count: durations.length })} spark={runsByDay.map((d) => d.succeeded + d.failed)} color={ct.series[4]!} /></div>
+          <div className="h-full lg:col-span-3"><StatTile label={t('overview.stats.activeTasks')} value={allTasks.filter((x) => x.status === 'running' || x.status === 'paused').length} delta={t('overview.stats.tasksTotal', { count: allTasks.length })} spark={axis.map((d) => allTasks.filter((x) => localDayKey(x.projectionUpdatedAt) === d.key).length)} color={ct.series[3]!} /></div>
+          <div className="h-full lg:col-span-3"><StatTile label={t('overview.stats.medianRunTime')} value={medianLabel} delta={t('overview.stats.completedRuns', { count: durations.length })} spark={durationCountByDay} color={ct.series[4]!} /></div>
 
           <Card className="h-full p-4 lg:col-span-6">
             {insights.length ? <InsightCards pages={insights} title={t('overview.charts.insights')} onPrompt={(p) => { void navigate(`/chat?new=1&q=${encodeURIComponent(p)}`); }} /> : <GhostChart height={300} label={t('overview.charts.insightsEmpty')} />}
@@ -126,9 +122,9 @@ export function OverviewPage() {
 
           <ChartCard className="lg:col-span-3" title={t('overview.charts.sessionsPerDay')}>{has(sessionsByDay) ? <AreaTrend data={sessionsByDay} series={[{ key: 'sessions', label: t('overview.charts.series.sessions'), color: ct.series[0]! }]} height={180} /> : <GhostChart height={180} />}</ChartCard>
           <ChartCard className="lg:col-span-3" title={t('overview.charts.successRate')} description={t('overview.charts.successRateDescription')}>{has(successByDay) ? <LineTrend data={successByDay} series={[{ key: 'rate', label: t('overview.charts.series.successPct'), color: ct.series[1]! }]} height={164} unit="%" /> : <GhostChart height={164} />}</ChartCard>
-          <ChartCard className="lg:col-span-6" title={t('overview.charts.runDuration')} description={durations.length ? t('overview.charts.runDurationMedian', { seconds: median.toFixed(1) }) : t('overview.charts.runDurationFallback')}>{durations.length ? <StackedBars data={durationData} series={[{ key: 'runs', label: t('overview.charts.series.runs'), color: ct.series[3]! }]} height={164} /> : <GhostChart height={164} />}</ChartCard>
+          <ChartCard className="lg:col-span-6" title={t('overview.charts.runDuration')} description={durations.length ? t('overview.charts.runDurationMedian', { duration: medianLabel }) : t('overview.charts.runDurationFallback')} actions={<Legend series={durationSeries} />}>{durations.length ? <StackedBars data={durationData} series={durationSeries} height={164} /> : <GhostChart height={164} />}</ChartCard>
 
-          <ChartCard className="lg:col-span-6" title={t('overview.charts.latency')} description={t('overview.charts.latencyDescription')} value={durations.length ? `${q(durations, 0.95)}s` : '—'} delta={<span className="t-meta">p95</span>}
+          <ChartCard className="lg:col-span-6" title={t('overview.charts.latency')} description={t('overview.charts.latencyDescription')} value={p95Label} delta={<span className="t-meta">p95</span>}
             actions={<Legend series={[{ key: 'p50', label: 'p50', color: ct.series[0]! }, { key: 'p95', label: 'p95', color: ct.series[3]! }]} />}>
             {has(latencyByDay) ? <LineTrend data={latencyByDay} series={[{ key: 'p50', label: 'p50', color: ct.series[0]! }, { key: 'p95', label: 'p95', color: ct.series[3]! }]} height={150} unit="s" /> : <GhostChart height={150} />}
           </ChartCard>

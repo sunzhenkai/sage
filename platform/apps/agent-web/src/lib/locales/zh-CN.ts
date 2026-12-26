@@ -133,8 +133,8 @@ export const zhCN = {
       successRate: '成功率',
       successRateDescription: '成功 ÷ 已结束的运行',
       runDuration: '运行耗时',
-      runDurationMedian: '中位数 {seconds} 秒',
-      runDurationFallback: '已完成的运行',
+      runDurationMedian: '中位数 {duration}',
+      runDurationFallback: '已完成的任务与对话运行',
       latency: '延迟',
       latencyDescription: '每日运行耗时 · p50 / p95（秒）',
       tokensCost: 'Token 与成本',
@@ -165,15 +165,17 @@ export const zhCN = {
         missed: '错过',
         sessions: '会话',
         runs: '运行',
+        tasks: '任务',
+        chat: '对话',
         successPct: '成功 %',
         failedOrMissed: '失败或错过'
       },
       durations: {
-        under5: '<5 秒',
-        to10: '5–10 秒',
-        to20: '10–20 秒',
-        to40: '20–40 秒',
-        over40: '>40 秒'
+        under10s: '<10 秒',
+        to30s: '10–30 秒',
+        to2m: '30 秒–2 分钟',
+        to5m: '2–5 分钟',
+        over5m: '>5 分钟'
       }
     },
     inFlight: {
@@ -302,6 +304,7 @@ export const zhCN = {
       description: '运行中或等待中的任务，最新的在前。',
       workflow: '工作流',
       target: '目标',
+      duration: '运行耗时',
       updated: '更新时间'
     },
     all: {
@@ -315,6 +318,7 @@ export const zhCN = {
       type: '类型',
       target: '目标',
       attempt: '尝试次数',
+      duration: '运行耗时',
       lastUpdate: '最后更新'
     },
     footer: '{inflight} 个进行中 · {failed} 个失败',
@@ -337,6 +341,10 @@ export const zhCN = {
       freshness: '新鲜度',
       session: '会话',
       timestamps: '时间',
+      created: '创建时间',
+      started: '开始时间',
+      completed: '完成时间',
+      duration: '运行耗时',
       updated: '更新时间',
       observed: '观测时间',
       taskFallback: '任务'

@@ -141,6 +141,7 @@ export type TaskStatus = 'running' | 'paused' | 'effect_unknown' | 'succeeded' |
 export interface TaskView {
   taskId: string; taskType?: string; workflowId?: string; targetId?: string; attempt?: number; status: TaskStatus; revision?: number;
   sessionId?: string; runId?: string; messageId?: string; projectionFreshness?: string; freshnessReason?: string;
+  createdAt?: string; startedAt?: string; completedAt?: string; durationMs?: number;
   projectionUpdatedAt?: string; historyObservedAt?: string; lifecyclePath?: string;
   title?: string; description?: string; runtimeEnv?: ResolvedRuntimeEnvSnapshot;
   [key: string]: unknown;

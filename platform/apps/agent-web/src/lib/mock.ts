@@ -92,7 +92,21 @@ export const mockTasks: TaskView[] = Array.from({ length: 46 }, (_, i) => {
   const t = NOW - rnd() * 13 * DAY;
   const taskType = pick(taskTypes);
   const desc = taskDescriptions[taskType];
-  return { schemaVersion: '1', taskId: `task-${taskType}-${(4120 - i).toString()}`, taskType, ...(desc ? { description: desc } : {}), workflowId: `wf-${hex(10)}`, targetId: pick(['worker-a', 'worker-b', 'worker-gpu']), attempt: rnd() > 0.8 ? 2 : 1, status: weighted(), revision: Math.floor(rnd() * 9), projectionSource: 'writer', projectionFreshness: 'fresh', lifecyclePath: 'DURABLE_COORDINATOR_V2', projectionUpdatedAt: iso(t), historyObservedAt: iso(t + 2000), sessionId: pick(mockSessions).sessionId };
+  const status = weighted();
+  const terminal = status === 'succeeded' || status === 'failed' || status === 'cancelled';
+  const durationMs = Math.round((15 + rnd() * 260) * 1000);
+  const startedMs = terminal ? t - durationMs : NOW - Math.round((5 + rnd() * 120) * 1000);
+  const createdMs = startedMs - 100;
+  return {
+    schemaVersion: '1', taskId: `task-${taskType}-${(4120 - i).toString()}`, taskType,
+    ...(desc ? { description: desc } : {}),
+    workflowId: `wf-${hex(10)}`, targetId: pick(['worker-a', 'worker-b', 'worker-gpu']),
+    attempt: rnd() > 0.8 ? 2 : 1, status, revision: Math.floor(rnd() * 9),
+    projectionSource: 'writer', projectionFreshness: 'fresh', lifecyclePath: 'DURABLE_COORDINATOR_V2',
+    createdAt: iso(createdMs), startedAt: iso(startedMs),
+    ...(terminal ? { completedAt: iso(t), durationMs } : {}),
+    projectionUpdatedAt: iso(t), historyObservedAt: iso(t + 2000), sessionId: pick(mockSessions).sessionId
+  };
 }).sort((a, b) => String(b.projectionUpdatedAt).localeCompare(String(a.projectionUpdatedAt)));
 
 {

@@ -129,8 +129,8 @@ export const en = {
       successRate: 'Success rate',
       successRateDescription: 'Succeeded ÷ finished runs',
       runDuration: 'Run duration',
-      runDurationMedian: 'median {seconds}s',
-      runDurationFallback: 'Completed runs',
+      runDurationMedian: 'median {duration}',
+      runDurationFallback: 'Completed tasks & chat runs',
       latency: 'Latency',
       latencyDescription: 'Run duration per day · p50 / p95 (s)',
       tokensCost: 'Tokens & cost',
@@ -161,15 +161,17 @@ export const en = {
         missed: 'Missed',
         sessions: 'Sessions',
         runs: 'Runs',
+        tasks: 'Tasks',
+        chat: 'Chat',
         successPct: 'Success %',
         failedOrMissed: 'Failed / missed'
       },
       durations: {
-        under5: '<5s',
-        to10: '5–10s',
-        to20: '10–20s',
-        to40: '20–40s',
-        over40: '>40s'
+        under10s: '<10s',
+        to30s: '10–30s',
+        to2m: '30s–2m',
+        to5m: '2–5m',
+        over5m: '>5m'
       }
     },
     inFlight: {
@@ -298,6 +300,7 @@ export const en = {
       description: 'Running or waiting tasks, newest first.',
       workflow: 'Workflow',
       target: 'Target',
+      duration: 'Duration',
       updated: 'Updated'
     },
     all: {
@@ -311,6 +314,7 @@ export const en = {
       type: 'Type',
       target: 'Target',
       attempt: 'Attempt',
+      duration: 'Duration',
       lastUpdate: 'Last update'
     },
     footer: '{inflight} in flight · {failed} failed',
@@ -333,6 +337,10 @@ export const en = {
       freshness: 'Freshness',
       session: 'Session',
       timestamps: 'Timestamps',
+      created: 'Created',
+      started: 'Started',
+      completed: 'Completed',
+      duration: 'Duration',
       updated: 'Updated',
       observed: 'Observed',
       taskFallback: 'Task'

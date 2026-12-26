@@ -574,6 +574,7 @@ export interface TaskProjectionView {
   readonly taskId: string; readonly taskType: TaskTypeId; readonly workflowId: string; readonly targetId: string;
   readonly attempt: number; readonly status: TaskStatus; readonly revision: number;
   readonly description?: string;
+  readonly createdAt?: string; readonly startedAt?: string; readonly completedAt?: string; readonly durationMs?: number;
   readonly lifecyclePath?: TaskLifecyclePath; readonly requestedLifecycle?: TaskStatus; readonly effectiveLifecycle?: TaskStatus;
   readonly ownerRef?: `owner://${string}`;
   readonly projectionUpdatedAt?: string; readonly freshness: ProjectionFreshness; readonly staleReason?: ProjectionStaleReason;

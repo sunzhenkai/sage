@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, CircleDot, Clock, FileText, Hash, ListChecks, Pause, Pencil, Play, Plus, RefreshCw, RotateCw, Server, Tags } from 'lucide-react';
-import { useState } from 'react';
+import { Ban, CircleDot, Clock, FileText, Hash, ListChecks, Pause, Pencil, Play, Plus, RefreshCw, RotateCw, Server, Tags, Timer } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Crumb, PageHeader, ViewTab } from '@/components/layout/app-shell';
 import { PageContent, PageDescription, Quiet, Section } from '@/components/layout/page';
@@ -22,7 +22,8 @@ import { Empty, ErrorState, JsonView, Loading, Mono } from '@/components/ui/misc
 import { api } from '@/lib/api';
 import { errorDisplay } from '@/lib/error-message';
 import { useT } from '@/lib/i18n';
-import type { TaskRuntimeEnvInput, TaskStatus } from '@/lib/types';
+import { isTerminalTaskStatus, taskDurationMs, taskStartTime } from '@/lib/overview-metrics';
+import type { TaskRuntimeEnvInput, TaskStatus, TaskView } from '@/lib/types';
 import { cn, formatTime, localDayKey, recentLocalDays, relativeTime, shortId } from '@/lib/utils';
 
 import { ChartCard, Donut, Legend, StackedBars, useChartTheme, type Series } from '@/components/charts';
@@ -30,6 +31,27 @@ import { ChartCard, Donut, Legend, StackedBars, useChartTheme, type Series } fro
 const statuses: TaskStatus[] = ['running', 'paused', 'effect_unknown', 'failed', 'succeeded', 'cancelled'];
 /** Status words live in the shared `status.*` namespace; en keeps the raw enum wording. */
 const statusKeys: Record<TaskStatus, string> = { running: 'status.running', paused: 'status.paused', effect_unknown: 'status.effectUnknown', failed: 'status.failed', succeeded: 'status.succeeded', cancelled: 'status.cancelled' };
+
+function LiveElapsed({ since }: { since: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(id);
+  }, []);
+  const startMs = Date.parse(since);
+  if (!Number.isFinite(startMs)) return <span className="text-ink-3">—</span>;
+  return <span className="font-mono text-[12px] tabular-nums text-accent-ink">{formatElapsed(now - startMs)}</span>;
+}
+
+function TaskDurationCell({ task }: { task: TaskView }) {
+  if (!isTerminalTaskStatus(task.status)) {
+    const start = taskStartTime(task);
+    return start ? <LiveElapsed since={start} /> : <span className="text-ink-3">—</span>;
+  }
+  const ms = taskDurationMs(task);
+  if (ms === undefined) return <span className="text-ink-3">—</span>;
+  return <span className="font-mono text-[12px] tabular-nums text-ink-2">{formatElapsed(ms)}</span>;
+}
 
 export function TasksPage() {
   const navigate = useNavigate();
@@ -128,6 +150,7 @@ export function TasksPage() {
                     ...(x.description ? [{ label: t('tasks.columns.description'), meta: x.description }] : []),
                     { label: t('tasks.inFlight.workflow'), meta: x.workflowId ?? '—' },
                     { label: t('tasks.inFlight.target'), meta: x.targetId ?? '—' },
+                    { label: t('tasks.inFlight.duration'), meta: <TaskDurationCell task={x} /> },
                     { label: t('tasks.inFlight.updated'), meta: relativeTime(x.projectionUpdatedAt) }
                   ]
                 }))} />
@@ -137,13 +160,14 @@ export function TasksPage() {
             {filtered.length === 0 ? <Quiet>{t('tasks.empty.hint')}</Quiet> : (
             <RecordsTable rows={filtered} getKey={(x) => x.taskId} onRowClick={(x) => { void navigate(`/tasks/${x.taskId}`); }}
               columns={[
-                { key: 'task', label: t('tasks.columns.task'), icon: <ListChecks />, width: '24%', sort: (x, y) => x.taskId.localeCompare(y.taskId), render: (x) => <span className="flex min-w-0 items-center gap-2"><StatusGlyph status={x.status} size={16} /><span className="truncate">{x.taskId}</span></span> },
-                { key: 'description', label: t('tasks.columns.description'), icon: <FileText />, width: '28%', sort: (x, y) => (x.description ?? '').localeCompare(y.description ?? ''), render: (x) => x.description ? <span className="block truncate text-ink-2" title={x.description}>{x.description}</span> : <span className="text-ink-3">—</span> },
-                { key: 'status', label: t('tasks.columns.status'), icon: <CircleDot />, width: 120, sort: (x, y) => statuses.indexOf(x.status) - statuses.indexOf(y.status), render: (x) => <StatusPill tone={toneFor(x.status)}>{t(statusKeys[x.status])}</StatusPill> },
-                { key: 'type', label: t('tasks.columns.type'), icon: <Tags />, width: 150, sort: (x, y) => String(x.taskType).localeCompare(String(y.taskType)), render: (x) => x.taskType ? <Tag>{x.taskType}</Tag> : <span className="text-ink-3">—</span> },
-                { key: 'target', label: t('tasks.columns.target'), icon: <Server />, width: 120, render: (x) => <span className="font-mono text-[12px] text-ink-2">{x.targetId ?? '—'}</span> },
-                { key: 'attempt', label: t('tasks.columns.attempt'), icon: <Hash />, width: 80, align: 'right', sort: (x, y) => (x.attempt ?? 0) - (y.attempt ?? 0), render: (x) => <span className="tabular-nums text-ink-2">{x.attempt ?? '—'}</span> },
-                { key: 'updated', label: t('tasks.columns.lastUpdate'), icon: <Clock />, width: 110, sort: (x, y) => String(x.projectionUpdatedAt).localeCompare(String(y.projectionUpdatedAt)), render: (x) => <span className="text-ink-2">{relativeTime(x.projectionUpdatedAt)}</span> }
+                { key: 'task', label: t('tasks.columns.task'), icon: <ListChecks />, width: '22%', sort: (x, y) => x.taskId.localeCompare(y.taskId), render: (x) => <span className="flex min-w-0 items-center gap-2"><StatusGlyph status={x.status} size={16} /><span className="truncate">{x.taskId}</span></span> },
+                { key: 'description', label: t('tasks.columns.description'), icon: <FileText />, width: '24%', sort: (x, y) => (x.description ?? '').localeCompare(y.description ?? ''), render: (x) => x.description ? <span className="block truncate text-ink-2" title={x.description}>{x.description}</span> : <span className="text-ink-3">—</span> },
+                { key: 'status', label: t('tasks.columns.status'), icon: <CircleDot />, width: 110, sort: (x, y) => statuses.indexOf(x.status) - statuses.indexOf(y.status), render: (x) => <StatusPill tone={toneFor(x.status)}>{t(statusKeys[x.status])}</StatusPill> },
+                { key: 'type', label: t('tasks.columns.type'), icon: <Tags />, width: 140, sort: (x, y) => String(x.taskType).localeCompare(String(y.taskType)), render: (x) => x.taskType ? <Tag>{x.taskType}</Tag> : <span className="text-ink-3">—</span> },
+                { key: 'target', label: t('tasks.columns.target'), icon: <Server />, width: 110, render: (x) => <span className="font-mono text-[12px] text-ink-2">{x.targetId ?? '—'}</span> },
+                { key: 'attempt', label: t('tasks.columns.attempt'), icon: <Hash />, width: 72, align: 'right', sort: (x, y) => (x.attempt ?? 0) - (y.attempt ?? 0), render: (x) => <span className="tabular-nums text-ink-2">{x.attempt ?? '—'}</span> },
+                { key: 'duration', label: t('tasks.columns.duration'), icon: <Timer />, width: 96, align: 'right', sort: (x, y) => (taskDurationMs(x) ?? -1) - (taskDurationMs(y) ?? -1), render: (x) => <TaskDurationCell task={x} /> },
+                { key: 'updated', label: t('tasks.columns.lastUpdate'), icon: <Clock />, width: 104, sort: (x, y) => String(x.projectionUpdatedAt).localeCompare(String(y.projectionUpdatedAt)), render: (x) => <span className="text-ink-2">{relativeTime(x.projectionUpdatedAt)}</span> }
               ]}
               footer={<span className="ml-auto">{t('tasks.footer', { inflight: active.length, failed: filtered.filter((x) => x.status === 'failed').length })}</span>} />
             )}
@@ -260,6 +284,10 @@ export function TaskDetailPage() {
                 <ListRow><RowId>{t('tasks.detail.session')}</RowId><RowTitle>{detail.sessionId ? <Link className="text-accent-ink hover:underline" to={`/chat/${detail.sessionId}`}>{shortId(detail.sessionId)}</Link> : '—'}</RowTitle></ListRow>
               </Section>
               <Section card title={t('tasks.detail.timestamps')}>
+                <ListRow><RowId>{t('tasks.detail.created')}</RowId><RowTitle>{formatTime(detail.createdAt)}</RowTitle></ListRow>
+                <ListRow><RowId>{t('tasks.detail.started')}</RowId><RowTitle>{formatTime(detail.startedAt)}</RowTitle></ListRow>
+                {detail.completedAt ? <ListRow><RowId>{t('tasks.detail.completed')}</RowId><RowTitle>{formatTime(detail.completedAt)}</RowTitle></ListRow> : null}
+                <ListRow><RowId>{t('tasks.detail.duration')}</RowId><RowTitle><TaskDurationCell task={detail} /></RowTitle></ListRow>
                 <ListRow><RowId>{t('tasks.detail.updated')}</RowId><RowTitle>{formatTime(detail.projectionUpdatedAt)}</RowTitle></ListRow>
                 <ListRow><RowId>{t('tasks.detail.observed')}</RowId><RowTitle>{formatTime(detail.historyObservedAt)}</RowTitle></ListRow>
               </Section>
