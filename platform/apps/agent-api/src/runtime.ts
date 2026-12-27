@@ -259,7 +259,7 @@ export async function createApiRuntime(config = readApiRuntimeConfig()): Promise
     registerTaskRoutes(app, controller, {
       tenantId: config.tenantId, authenticator, authorizer: { authorize: (principal, operation) =>
         principal.tenantId === config.tenantId && (operation === 'read' || principal.roles.includes('task-operator')) },
-      queryStore: tasks, deploymentMode: 'development',
+      queryStore: tasks, runOutputs: tasks, deploymentMode: 'development',
       artifactResolver: createRunOutputArtifactResolver({ tenantId: config.tenantId, lookup: tasks }),
       runLogQuery: new PostgresTaskRunLogQuery({ connectionString: config.postgresUrl }),
       repairTask: (taskId) => controller.repairProjection(taskId),

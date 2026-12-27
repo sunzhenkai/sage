@@ -5,7 +5,7 @@ import { InMemoryAgentTaskSpecStore } from '@sage/local-fakes';
 import type { ControlledEgressConnectorPort, EgressTransportResponse } from '@sage/tool-runtime';
 import type { TaskPackageInputRecord, ProviderConnectionRecord, RunAgentSettingsRecord } from '@sage/task-domain';
 import { registerPackageRunsRoutes, type PackageReleaseResolver, type RegisterPackageRunsRoutesOptions } from './runs-api.js';
-import type { TaskControllerPort } from './task-api.js';
+import { registerTaskRoutes, type TaskControllerPort } from './task-api.js';
 import type { TaskQueryResult } from '@sage/task-domain';
 
 const operator: AuthenticatedPrincipal = { authenticationId: 'auth-op', principalId: 'op', tenantId: 'tenant-local', roles: ['task-operator'] };
@@ -69,6 +69,8 @@ const v2Manifest = {
 };
 
 interface Harness {
+  app: import('fastify').FastifyInstance;
+  controller: TaskControllerPort;
   inject(payload: unknown, headers?: Record<string, string>): Promise<{ statusCode: number; json(): Record<string, unknown> }>;
   // fastify inject 需要 InjectPayload；测试侧统一收窄为对象 payload。
 
@@ -125,7 +127,7 @@ async function harness(manifest: Record<string, unknown>, connector?: Controlled
   } satisfies RegisterPackageRunsRoutesOptions);
   const url = `/v1/releases/${'a'.repeat(64)}/runs`;
   return {
-    storedInputs,
+    app, controller, storedInputs,
     inject: (payload: unknown, headers?: Record<string, string>) => app.inject({ method: 'POST', url, payload: payload as Record<string, unknown>, ...(headers === undefined ? {} : { headers }) })
   };
 }
@@ -139,6 +141,80 @@ const errorOf = (response: { json(): unknown }): { code: string; message: string
   (response.json() as { error: { code: string; message: string; retryable: boolean } }).error;
 
 describe('package runs v2 admission', () => {
+  it('dispatches a second request while the first create is blocked', async () => {
+    const { app, controller } = await harness(v1Manifest);
+    const start = await app.inject({ method: 'POST', url: `/v1/releases/${'a'.repeat(64)}/instances`, payload: {} });
+    const url = `/v1/instances/${start.json().instanceId}/requests`;
+    const create = controller.create;
+    let release!: () => void;
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    controller.create = async (...args) => {
+      controller.create = create;
+      entered();
+      await gate;
+      return create(...args);
+    };
+    const send = () => app.inject({ method: 'POST', url, payload: {} }).then((r) => r.statusCode);
+    const first = send();
+    await started;
+    try {
+      expect(await send()).toBe(202);
+    } finally {
+      release();
+    }
+    expect(await first).toBe(202);
+    await app.close();
+  });
+
+  it('accepts concurrent requests on one resident release and returns independent results', async () => {
+    const { app, controller, storedInputs } = await harness({ ...v2Manifest, dataSources: [] });
+    const done = new Set<string>();
+    let notify!: () => void;
+    const queried = new Promise<void>((resolve) => { notify = resolve; });
+    controller.query = async (taskId) => {
+      notify();
+      return { workflow: done.has(taskId)
+        ? { status: 'succeeded', artifactRef: `artifact://${taskId}` }
+        : { status: 'running' } } as TaskQueryResult;
+    };
+    registerTaskRoutes(app, controller, {
+      tenantId: operator.tenantId, authenticator: { authenticateRequest: () => operator },
+      authorizer: { authorize: (_, operation, id) => operation === 'read' && id !== 'private' },
+      runOutputs: { async getRunOutput(_, id) {
+        return { artifactRef: `artifact://${id}`, mediaType: 'text/plain', output: id };
+      } }
+    });
+    const start = await app.inject({ method: 'POST', url: `/v1/releases/${'a'.repeat(64)}/instances`, payload: { params: { window: 30 } } });
+    expect(start.statusCode).toBe(201);
+    const base = `/v1/instances/${start.json().instanceId}`;
+    const send = (params = {}) => app.inject({ method: 'POST', url: base + '/requests', payload: { task: 'digest', params } });
+    const first = await send();
+    expect(first.statusCode).toBe(202);
+    const a = first.json().taskId;
+    const result = (id: string, ms = 0) => app.inject({ method: 'GET', url: `/v1/tasks/${id}/result?waitMs=${ms}` });
+    expect((await result('private')).statusCode).toBe(403);
+    const waiting = result(a, 3000).then((response) => response.json());
+    await queried;
+    const second = await send({ window: 1 });
+    expect(second.statusCode).toBe(202);
+    const b = second.json().taskId;
+    expect(a).not.toBe(b);
+    expect(storedInputs[0]?.assembledInput).toContain('window: 30');
+    expect(storedInputs[1]?.assembledInput).toContain('window: 1');
+    expect((await result(b, 5)).statusCode).toBe(202);
+    expect((await result(b, 30001)).statusCode).toBe(400);
+    done.add(b);
+    expect((await result(b)).json()).toMatchObject({ status: 'succeeded', result: { content: b } });
+    expect((await result(a)).statusCode).toBe(202);
+    expect((await app.inject({ method: 'DELETE', url: base })).statusCode).toBe(204);
+    expect((await send()).statusCode).toBe(404);
+    done.add(a);
+    expect(await waiting).toMatchObject({ status: 'succeeded', result: { content: a } });
+    await app.close();
+  });
+
   it('admits a declared task with default params and injected snapshot', async () => {
     const connector = new FakeConnector(() => textResponse(200, '{"items":["repo-a"]}'));
     const h = await harness(v2Manifest, connector);

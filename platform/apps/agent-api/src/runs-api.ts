@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
@@ -141,28 +141,68 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
   const idempotencyStore = options.idempotencyStore ?? new InMemoryAdmissionIdempotencyStore();
   const auditOutbox = options.auditOutbox ?? new InMemoryAuditOutbox();
 
+  // A resident App keeps one immutable release and shared input defaults. Each
+  // invocation owns its own execution envelope, including its mutable runtime state.
+  const instances = new Map<string, {
+    owner: string;
+    resolved: NonNullable<Awaited<ReturnType<PackageReleaseResolver['resolveRelease']>>>;
+    defaults: NonNullable<CreatePackageRunRequest['params']>;
+  }>();
+  const instanceSchema = Type.Pick(CreatePackageRunRequestSchema, ['params'], { additionalProperties: false });
   app.post<{ Params: { releaseId: string }; Body: CreatePackageRunRequest }>(
-    '/v1/releases/:releaseId/runs',
-    {
-      preValidation: async (request, reply) => {
-        // 自由文本 input 已移除：出现即 410，指引改用声明参数或 Chat promotion。
-        if (request.body !== null && typeof request.body === 'object' && !Array.isArray(request.body) && 'input' in (request.body as Record<string, unknown>)) {
-          return sendError(reply, 410, 'INPUT_REMOVED', 'Free-form input was removed: submit declared params (see manifest inputs) or start from Chat promotion.', false);
-        }
-        const rejected = rejectedRunFields(request.body);
-        if (rejected.length > 0) return sendError(reply, 400, 'PACKAGE_RUN_UNTRUSTED_FIELD', `Untrusted fields rejected: ${rejected.join(',')}`);
-        // 使用 TypeBox 严格无强转校验（避免 Fastify 默认 AJV coerceTypes 将 number 强转为 string）。
-        if (!Value.Check(CreatePackageRunRequestSchema, request.body)) {
-          return sendError(reply, 400, 'PACKAGE_RUN_REJECTED', 'Invalid package run request payload');
-        }
+    '/v1/releases/:releaseId/instances', async (request, reply) => {
+      const principal = await principalFor(request, options);
+      if (principal?.tenantId !== options.tenantId) return sendError(reply, 401, 'AUTH_REQUIRED', 'Authentication required');
+      if (options.deploymentMode && options.deploymentMode !== 'local') {
+        return sendError(reply, 501, 'PACKAGE_RUN_ADMISSION_NOT_AVAILABLE', 'Package runs unavailable');
+      }
+      const body = request.body === undefined ? {} : request.body;
+      if (!Value.Check(instanceSchema, body)) return sendError(reply, 400, 'INVALID_INSTANCE', 'Expected optional params');
+      const resolved = await options.releaseResolver.resolveRelease(options.tenantId, request.params.releaseId);
+      if (!resolved) return sendError(reply, 404, 'RELEASE_NOT_FOUND', 'Release not found');
+      if (!resolved.lockPayload.manifest) return sendError(reply, 409, 'PACKAGE_RUN_MANIFEST_MISSING', 'Missing manifest');
+      if (options.appStatus && !options.appStatus.getApp(options.tenantId, resolved.release.packageId)) {
+        return sendError(reply, 404, 'APP_DELETED', 'App unavailable');
+      }
+      if (instances.size >= 256) return sendError(reply, 429, 'INSTANCE_LIMIT', 'Stop an unused instance first');
+      const instanceId = randomUUID();
+      instances.set(instanceId, { owner: principal.principalId, resolved, defaults: body.params ?? {} });
+      return reply.code(201).send({ instanceId, releaseId: resolved.release.releaseId });
+    });
+  app.delete<{ Params: { instanceId: string } }>('/v1/instances/:instanceId', async (request, reply) => {
+    const principal = await principalFor(request, options);
+    if (principal?.tenantId !== options.tenantId) return sendError(reply, 401, 'AUTH_REQUIRED', 'Authentication required');
+    const { instanceId } = request.params;
+    if (instances.get(instanceId)?.owner !== principal.principalId) return sendError(reply, 404, 'INSTANCE_NOT_FOUND', 'Instance not found');
+    instances.delete(instanceId);
+    return reply.code(204).send();
+  });
+
+  type RunRoute = { Params: { releaseId: string; instanceId?: string }; Body: CreatePackageRunRequest };
+  const route = {
+    preValidation: async (request: FastifyRequest<RunRoute>, reply: FastifyReply) => {
+      // 自由文本 input 已移除：出现即 410，指引改用声明参数或 Chat promotion。
+      if (request.body !== null && typeof request.body === 'object' && !Array.isArray(request.body) && 'input' in (request.body as Record<string, unknown>)) {
+        return sendError(reply, 410, 'INPUT_REMOVED', 'Free-form input was removed: submit declared params (see manifest inputs) or start from Chat promotion.', false);
+      }
+      const rejected = rejectedRunFields(request.body);
+      if (rejected.length > 0) return sendError(reply, 400, 'PACKAGE_RUN_UNTRUSTED_FIELD', `Untrusted fields rejected: ${rejected.join(',')}`);
+      // 使用 TypeBox 严格无强转校验（避免 Fastify 默认 AJV coerceTypes 将 number 强转为 string）。
+      if (!Value.Check(CreatePackageRunRequestSchema, request.body)) {
+        return sendError(reply, 400, 'PACKAGE_RUN_REJECTED', 'Invalid package run request payload');
       }
     },
-    async (request, reply) => {
+    handler: async (request: FastifyRequest<RunRoute>, reply: FastifyReply) => {
       if (options.deploymentMode !== undefined && options.deploymentMode !== 'local') {
         return sendError(reply, 501, 'PACKAGE_RUN_ADMISSION_NOT_AVAILABLE', 'Package run admission is not available in this deployment mode', false);
       }
       const principal = await principalFor(request, options);
       if (!principal) return sendError(reply, 401, 'PACKAGE_RUN_AUTHENTICATION_REQUIRED', 'Package run API requires authentication');
+      const { instanceId } = request.params;
+      const instance = instanceId === undefined ? undefined : instances.get(instanceId);
+      if (instanceId !== undefined && (!instance || instance.owner !== principal.principalId || principal.tenantId !== options.tenantId)) {
+        return sendError(reply, 404, 'INSTANCE_NOT_FOUND', 'Instance not found');
+      }
       // 幂等语义：显式 Idempotency-Key 以 (tenant, key) 定界重试——同键重放首次准入、跨输入复用即 409；
       // 未携带时以一次性请求键独立准入，每次点击都是新运行。输入摘要仅入 requestDigest 供审计/冲突校验，不参与去重。
       const headerKey = request.headers['idempotency-key'];
@@ -171,10 +211,10 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
         if (typeof headerKey !== 'string' || headerKey.trim().length === 0 || headerKey.trim().length > 255) {
           return sendError(reply, 400, 'IDEMPOTENCY_KEY_INVALID', 'Idempotency-Key must be a single string of 1-255 characters (after trimming)');
         }
-        requestKey = headerKey.trim();
+        requestKey = instance ? createHash('sha256').update(JSON.stringify([instanceId, headerKey.trim()])).digest('hex') : headerKey.trim();
       }
       try {
-        const resolved = await options.releaseResolver.resolveRelease(options.tenantId, request.params.releaseId);
+        const resolved = instance?.resolved ?? await options.releaseResolver.resolveRelease(options.tenantId, request.params.releaseId);
         if (resolved === undefined) return sendError(reply, 404, 'RELEASE_NOT_FOUND', 'Release not found');
         const release = resolved.release;
         const appRecord = options.appStatus?.getApp(options.tenantId, release.packageId);
@@ -251,7 +291,7 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
         if (entry === undefined) return sendError(reply, 409, 'PACKAGE_RUN_ENTRY_MISSING', `Release has no entry prompt content for '${effectiveTask.entry}'`);
 
         // 参数解析：按合并后的有效 inputs 声明校验（未声明/类型不符/缺必填拒绝），缺省取默认值，再按任务绑定物化。
-        const providedParams = request.body.params ?? {};
+        const providedParams = { ...instance?.defaults, ...request.body.params };
         const paramResult = validateAndResolveTaskParams(effectiveTask.inputs, providedParams, selectedTask);
         if (paramResult.violations.length > 0) {
           return sendError(reply, 400, 'PACKAGE_PARAMS_INVALID', paramResult.violations[0]!);
@@ -391,7 +431,9 @@ export function registerPackageRunsRoutes(app: FastifyInstance, options: Registe
         return mapped(reply, cause);
       }
     }
-  );
+  };
+  app.post<RunRoute>('/v1/releases/:releaseId/runs', { preValidation: route.preValidation }, route.handler);
+  app.post<RunRoute>('/v1/instances/:instanceId/requests', { preValidation: route.preValidation }, route.handler);
 }
 
 function mapped(reply: FastifyReply, cause: unknown): FastifyReply {

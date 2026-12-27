@@ -71,6 +71,24 @@ claude mcp add --transport http sage http://127.0.0.1:9610/mcp \
 - **说明**：按 MCP 规范 authorization 为可选项，本实现用静态 `Bearer <api-key>`，不支持 OAuth 2.1 发现流程；持有该 key 即可通过 MCP 调用全部 tools。
 - **运行态证据**：`cd platform/apps/agent-api && node scripts/mcp-evidence.mjs http://127.0.0.1:9610 $SAGE_SERVICE_TOKEN`，跑判据闭环 + 各资源组代表 tool + 鉴权失败路径，输出落 `platform/.evidence/mcp-server/`（gitignored）。
 
+## 通过 HTTP 并发运行 App
+
+在 local 模式下，调用方可直接向 `POST /v1/releases/:releaseId/runs` 提交 `{"task":"digest","params":{"window":7}}`，从响应读取 `taskId`。任务名和参数按 Release 声明填写。
+
+同一 App 需要长期接收请求时，先创建常驻实例。
+
+1. `POST /v1/releases/:releaseId/instances` 提交 `{"params":{"window":7}}` 或 `{}`，返回 `201` 和 `instanceId`。每个 API 进程最多保留 256 个实例。
+2. 创建者向 `POST /v1/instances/:instanceId/requests` 并发提交运行请求，格式与 `runs` 相同。请求参数覆盖实例默认值，合并后按任务声明校验。每次调用有独立的工作流和输出。重试同一请求可复用同一实例内的 `Idempotency-Key`。
+3. `DELETE /v1/instances/:instanceId` 停止接收新请求，已提交的工作流继续执行。
+
+实例在单个 agent-api 进程中保留不可变 Release 和默认参数。多副本需将同一实例的请求路由到同一进程，重启后需重建实例。Worker 按任务调度，并发度取决于 Worker 容量。请求间不共享模型会话或 Worker 内存。
+
+两种调用方式均可按 `taskId` 查询。
+
+- 轮询 `GET /v1/tasks/:taskId` 查看状态，或直接请求 `GET /v1/tasks/:taskId/result`。
+- Blocking Query 使用 `GET /v1/tasks/:taskId/result?waitMs=30000`。等待窗口为 0–30000 毫秒，默认 0。窗口结束仍未完成时返回 `202` 和当前状态，可继续查询同一个任务。
+- 终态返回 `200`，按 `status` 区分 `succeeded`、`failed`、`cancelled`。成功且存储中有匹配的产物时，`result` 包含 `mediaType`、`encoding` 和 `content`，文本使用 UTF-8，产物包使用 Base64。也可通过 `GET /v1/tasks/:taskId/artifacts` 列出文件。失败时可读取 `failureCode`。
+
 ## 任务状态与投影
 
 任务状态分三层，读取顺序固定：

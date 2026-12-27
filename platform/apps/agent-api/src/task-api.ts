@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { CrossChainTelemetryRecorder } from '@sage/observability';
@@ -60,6 +61,7 @@ export interface TaskRouteOptions {
   readonly tenantId:string; readonly authenticator:TaskPrincipalAuthenticator; readonly authorizer:TaskOperationAuthorizer;
   readonly deploymentMode?:'development'|'pilot'|'production'; readonly pilotAdmissionGate?:PilotAdmissionGate;
   readonly productionAdmission?:{readonly runtime:ProductionApiAdmissionRuntime;readonly drainTimeoutMs?:number;buildRequest(request:CreateTaskRequest,principal:AuthenticatedPrincipal):ProductionAdmissionRequest}; readonly accessAudit?:TaskAccessAuditRecorder;
+  readonly runOutputs?: import('./run-output-resolver.js').RunOutputLookup;
   readonly queryStore?:TaskProjectionQueryStore; readonly artifactResolver?:TaskArtifactResolver; readonly telemetry?:CrossChainTelemetryRecorder;
   readonly runLogQuery?:TaskRunLogQueryPort;
   readonly freshnessThresholdMs?:number; readonly now?:()=>Date;
@@ -307,6 +309,38 @@ export function registerTaskRoutes(app: FastifyInstance, controller: TaskControl
     await authorize(request,options,'read');if(!options.queryStore)return {tasks:[]};
     return {tasks:await options.queryStore.listTaskViews(tenantId,{...(request.query.status===undefined?{}:{status:request.query.status}),...(request.query.taskType===undefined?{}:{taskType:request.query.taskType}),...(request.query.environment===undefined?{}:{environment:request.query.environment}),...(request.query.limit===undefined?{}:{limit:parseLimit(request.query.limit)!})},now(),threshold)};
   });
+  app.get<{ Params: { taskId: string }; Querystring: { waitMs?: string } }>(
+    '/v1/tasks/:taskId/result', async (request, reply) => {
+      const { taskId } = request.params;
+      await authorize(request, options, 'read', taskId);
+      const raw = request.query.waitMs ?? '0';
+      if (typeof raw !== 'string' || !/^\d{1,5}$/.test(raw) || Number(raw) > 30000) {
+        return reply.code(400).send({ error: { code: 'INVALID_WAIT_MS', retryable: false } });
+      }
+      const deadline = performance.now() + Number(raw);
+      try {
+        while (!reply.raw.destroyed) {
+          const { workflow } = await controller.query(taskId);
+          const { status, artifactRef, failureCode } = workflow;
+          if (status === 'succeeded' || status === 'failed' || status === 'cancelled') {
+            const record = status === 'succeeded' ? await options.runOutputs?.getRunOutput(tenantId, taskId) : undefined;
+            const result = record && record.artifactRef === artifactRef ? {
+              mediaType: record.mediaType,
+              encoding: record.packageBytes ? 'base64' : 'utf-8',
+              content: record.packageBytes ? Buffer.from(record.packageBytes).toString('base64') : record.output,
+            } : undefined;
+            return { taskId, status, artifactRef, failureCode, result };
+          }
+          const remaining = deadline - performance.now();
+          if (remaining <= 0) return reply.code(202).send({ taskId, status });
+          await delay(Math.min(250, remaining));
+        }
+      } catch (cause) {
+        const response = routingError(reply, cause);
+        if (response) return response;
+        throw cause;
+      }
+    });
   app.get<{ Params: { taskId: string } }>('/v1/tasks/:taskId', async (request,reply) => {
     await authorize(request,options,'read',request.params.taskId);
     if(options.queryStore){
